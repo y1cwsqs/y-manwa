@@ -53,6 +53,8 @@ android {
     }
     buildTypes {
         release {
+            // 用 debug 签名，保证 CI 产出的 APK 可直接安装（Gradle 会自动生成 debug keystore）。
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

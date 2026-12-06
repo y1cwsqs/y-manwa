@@ -39,9 +39,16 @@ jobs:
           echo "path=$APK" >> $GITHUB_OUTPUT
           echo "name=$(basename $APK)" >> $GITHUB_OUTPUT
 
+      - name: Read version from AppMeta
+        id: ver
+        run: |
+          V=$(grep -oP 'APP_VERSION = "\K[^"]+' shared/src/commonMain/kotlin/com/liar/jmcomicplus/AppMeta.kt)
+          echo "version=$V" >> $GITHUB_OUTPUT
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.version }}
           files: ${{ steps.apk.outputs.path }}
           generate_release_notes: true
           draft: false

@@ -1,0 +1,9 @@
+CREATE TABLE local_favorites (
+    profile TEXT NOT NULL,
+    comic_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    author_list TEXT NOT NULL,
+    cover_url TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (profile, comic_id)
+);

@@ -1,0 +1,298 @@
+-- 应用设置持久化表:key-value 存储(值为 JSON 编码的强类型数据)。
+CREATE TABLE settings (
+    `key` TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+selectValue:
+SELECT value FROM settings WHERE `key` = ?;
+
+upsert:
+INSERT OR REPLACE INTO settings(`key`, value) VALUES (?, ?);
+
+deleteValue:
+DELETE FROM settings WHERE `key` = ?;
+
+selectAll:
+SELECT `key`, value FROM settings;
+
+-- 本地书架:未登录时的收藏(与登录后的服务端收藏数据隔离)。
+-- profile 为用户名,未登录为 "guest"。
+CREATE TABLE local_favorites (
+    profile TEXT NOT NULL,
+    comic_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    author_list TEXT NOT NULL,
+    cover_url TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (profile, comic_id)
+);
+
+selectFavoritesByProfile:
+SELECT comic_id AS comicId, name, author_list AS authorList, cover_url AS coverUrl, created_at AS createdAt
+FROM local_favorites
+WHERE profile = ?
+ORDER BY created_at DESC;
+
+insertFavorite:
+INSERT OR REPLACE INTO local_favorites(profile, comic_id, name, author_list, cover_url, created_at)
+VALUES (?, ?, ?, ?, ?, ?);
+
+deleteFavoriteByComic:
+DELETE FROM local_favorites WHERE profile = ? AND comic_id = ?;
+
+deleteAllFavoritesByProfile:
+DELETE FROM local_favorites WHERE profile = ?;
+
+-- 书架分组(本地;“已收藏”是虚拟分组,不落地存储)。
+CREATE TABLE bookshelf_group (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    sort_mode TEXT NOT NULL DEFAULT 'name',
+    sort_reversed INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+-- 分组内漫画的本地元数据(供分组页签展示,不与登录态绑定)。
+CREATE TABLE bookshelf_entry (
+    comic_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    author_list TEXT NOT NULL,
+    cover_url TEXT NOT NULL,
+    update_at INTEGER NOT NULL DEFAULT 0,
+    last_read_at INTEGER NOT NULL DEFAULT 0,
+    added_at INTEGER NOT NULL
+);
+
+-- 漫画与分组的多对多归属(删除分组/漫画时在代码层级联清理)。
+CREATE TABLE group_member (
+    group_id INTEGER NOT NULL,
+    comic_id INTEGER NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (group_id, comic_id)
+);
+
+-- 首页内容缓存(视觉秒开,进入后后台静默刷新)。
+CREATE TABLE home_cache (
+    section_id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    cached_at INTEGER NOT NULL
+);
+
+selectGroupsAll:
+SELECT id, name AS groupName, sort_mode AS sortMode, sort_reversed AS sortReversed, created_at AS createdAt, updated_at AS updatedAt
+FROM bookshelf_group
+ORDER BY created_at ASC;
+
+selectGroupIdByName:
+SELECT id FROM bookshelf_group WHERE name = ? LIMIT 1;
+
+selectGroupById:
+SELECT id, name AS groupName, sort_mode AS sortMode, sort_reversed AS sortReversed, created_at AS createdAt, updated_at AS updatedAt
+FROM bookshelf_group
+WHERE id = ?;
+
+insertGroup:
+INSERT INTO bookshelf_group(name, sort_mode, sort_reversed, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?);
+
+groupNameExists:
+SELECT COUNT(*) FROM bookshelf_group WHERE name = ?;
+
+groupNameExistsExcept:
+SELECT COUNT(*) FROM bookshelf_group WHERE name = ? AND id != ?;
+
+updateGroup:
+UPDATE bookshelf_group SET name = ?, sort_mode = ?, sort_reversed = ?, updated_at = ? WHERE id = ?;
+
+deleteGroup:
+DELETE FROM bookshelf_group WHERE id = ?;
+
+deleteMembersByGroup:
+DELETE FROM group_member WHERE group_id = ?;
+
+selectEntry:
+SELECT comic_id AS comicId, name, author_list AS authorList, cover_url AS coverUrl,
+       update_at AS updateAt, last_read_at AS lastReadAt, added_at AS addedAt
+FROM bookshelf_entry
+WHERE comic_id = ?;
+
+selectAllEntries:
+SELECT comic_id AS comicId, name, author_list AS authorList, cover_url AS coverUrl,
+       update_at AS updateAt, last_read_at AS lastReadAt, added_at AS addedAt
+FROM bookshelf_entry;
+
+upsertEntry:
+INSERT OR REPLACE INTO bookshelf_entry(comic_id, name, author_list, cover_url, update_at, last_read_at, added_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteEntry:
+DELETE FROM bookshelf_entry WHERE comic_id = ?;
+
+updateEntryReadAt:
+UPDATE bookshelf_entry SET last_read_at = ? WHERE comic_id = ?;
+
+insertMember:
+INSERT OR REPLACE INTO group_member(group_id, comic_id, added_at) VALUES (?, ?, ?);
+
+deleteMember:
+DELETE FROM group_member WHERE group_id = ? AND comic_id = ?;
+
+deleteMembersByComic:
+DELETE FROM group_member WHERE comic_id = ?;
+
+selectComicIdsByGroup:
+SELECT comic_id AS comicId FROM group_member WHERE group_id = ? ORDER BY added_at DESC;
+
+selectGroupIdsByComic:
+SELECT group_id AS groupId FROM group_member WHERE comic_id = ?;
+
+selectAllMemberComicIds:
+SELECT DISTINCT comic_id AS comicId FROM group_member;
+
+selectHomeCacheAll:
+SELECT section_id AS sectionId, title, payload FROM home_cache;
+
+replaceHomeCache:
+INSERT OR REPLACE INTO home_cache(section_id, title, payload, cached_at) VALUES (?, ?, ?, ?);
+
+clearHomeCache:
+DELETE FROM home_cache;
+
+-- 阅读进度:每章一条记录(最后阅读页码),用于自动续读与目录未读标记。
+CREATE TABLE chapter_reads (
+    comic_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    page_index INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (comic_id, chapter_id)
+);
+
+upsertChapterRead:
+INSERT OR REPLACE INTO chapter_reads(comic_id, chapter_id, page_index, updated_at)
+VALUES (?, ?, ?, ?);
+
+selectChapterReads:
+SELECT comic_id AS comicId, chapter_id AS chapterId, page_index AS pageIndex, updated_at AS updatedAt
+FROM chapter_reads
+WHERE comic_id = ?;
+
+selectChapterReadOfChapter:
+SELECT comic_id AS comicId, chapter_id AS chapterId, page_index AS pageIndex, updated_at AS updatedAt
+FROM chapter_reads
+WHERE comic_id = ? AND chapter_id = ?;
+
+selectLatestChapterRead:
+SELECT comic_id AS comicId, chapter_id AS chapterId, page_index AS pageIndex, updated_at AS updatedAt
+FROM chapter_reads
+WHERE comic_id = ?
+ORDER BY updated_at DESC
+LIMIT 1;
+
+-- 本地观看历史:未登录时记录浏览过的漫画(按 profile 隔离)。
+CREATE TABLE local_watch_history (
+    profile TEXT NOT NULL,
+    comic_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    author_list TEXT NOT NULL,
+    cover_url TEXT NOT NULL,
+    viewed_at INTEGER NOT NULL,
+    PRIMARY KEY (profile, comic_id)
+);
+
+upsertWatchHistory:
+INSERT OR REPLACE INTO local_watch_history(profile, comic_id, name, author_list, cover_url, viewed_at)
+VALUES (?, ?, ?, ?, ?, ?);
+
+selectWatchHistoryByProfile:
+SELECT comic_id AS comicId, name, author_list AS authorList, cover_url AS coverUrl, viewed_at AS viewedAt
+FROM local_watch_history
+WHERE profile = ?
+ORDER BY viewed_at DESC
+LIMIT ?;
+
+clearWatchHistoryByProfile:
+DELETE FROM local_watch_history WHERE profile = ?;
+
+deleteWatchHistoryByComic:
+DELETE FROM local_watch_history WHERE profile = ? AND comic_id = ?;
+
+-- 内容源账号登录态:source 为 manwa/mangaball/hanime1 等,
+-- credential 为该源会话(漫蛙/Hanime1 为 Cookie 串,MangaBall 为 token)。
+CREATE TABLE source_account (
+    source TEXT NOT NULL PRIMARY KEY,
+    username TEXT NOT NULL,
+    credential TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+upsertSourceAccount:
+INSERT OR REPLACE INTO source_account(source, username, credential, updated_at)
+VALUES (?, ?, ?, ?);
+
+selectSourceAccount:
+SELECT source, username, credential, updated_at AS updatedAt FROM source_account WHERE source = ?;
+
+selectSourceAccounts:
+SELECT source, username, credential, updated_at AS updatedAt FROM source_account;
+
+deleteSourceAccount:
+DELETE FROM source_account WHERE source = ?;
+
+-- 番茄小说本地书架(收藏):未登录时的本地收藏,与登录态云端书架无关。
+CREATE TABLE fanqie_favorite (
+    book_id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    cover_url TEXT NOT NULL,
+    intro TEXT NOT NULL DEFAULT '',
+    word_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
+selectFanqieFavorites:
+SELECT book_id AS bookId, title, author, cover_url AS coverUrl, intro, word_count AS wordCount, created_at AS createdAt
+FROM fanqie_favorite
+ORDER BY created_at DESC;
+
+selectFanqieFavoriteById:
+SELECT book_id AS bookId, title, author, cover_url AS coverUrl, intro, word_count AS wordCount, created_at AS createdAt
+FROM fanqie_favorite
+WHERE book_id = ?;
+
+insertFanqieFavorite:
+INSERT OR REPLACE INTO fanqie_favorite(book_id, title, author, cover_url, intro, word_count, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteFanqieFavorite:
+DELETE FROM fanqie_favorite WHERE book_id = ?;
+
+-- 番茄小说离线正文缓存:每章一条,无网时兜底阅读。
+CREATE TABLE fanqie_chapter_cache (
+    book_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    cached_at INTEGER NOT NULL,
+    PRIMARY KEY (book_id, item_id)
+);
+
+selectFanqieChapterCache:
+SELECT book_id AS bookId, item_id AS itemId, title, content, cached_at AS cachedAt
+FROM fanqie_chapter_cache
+WHERE book_id = ? AND item_id = ?;
+
+selectFanqieChapterCacheByBook:
+SELECT book_id AS bookId, item_id AS itemId, title, content, cached_at AS cachedAt
+FROM fanqie_chapter_cache
+WHERE book_id = ?
+ORDER BY cached_at DESC;
+
+insertFanqieChapterCache:
+INSERT OR REPLACE INTO fanqie_chapter_cache(book_id, item_id, title, content, cached_at)
+VALUES (?, ?, ?, ?, ?);
+
+deleteFanqieChapterCache:
+DELETE FROM fanqie_chapter_cache WHERE book_id = ? AND item_id = ?;

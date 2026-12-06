@@ -1,0 +1,43 @@
+# Gradle
+.gradle/
+build/
+**/build/
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+local.properties
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+iosApp/*.xcodeproj/
+iosApp/build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+.DS_Store
+Thumbs.db
+
+dist/
+*.AppImage
+
+# 签名密钥与凭证（绝不提交）
+*.keystore
+*.jks
+*.p12
+keystore.properties
+signing.properties
+.env
+.env.*
+
+# 日志与临时文件
+*.log
+*.hprof
+

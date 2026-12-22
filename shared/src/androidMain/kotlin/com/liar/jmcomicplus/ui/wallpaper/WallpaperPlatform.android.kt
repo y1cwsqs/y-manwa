@@ -411,7 +411,9 @@ private class WallpaperPlayback(
     }
 
     fun updateLifecycle(state: Lifecycle.State) {
+        val wasResumed = resumed
         resumed = state.isAtLeast(Lifecycle.State.RESUMED)
+        if (resumed && !wasResumed) failed = false
         // Cancel opening when a pause happens before a player exists, so resume can retry immediately.
         if (!state.isAtLeast(Lifecycle.State.STARTED) || (!resumed && player == null)) releasePlayer()
         else updatePlayback()

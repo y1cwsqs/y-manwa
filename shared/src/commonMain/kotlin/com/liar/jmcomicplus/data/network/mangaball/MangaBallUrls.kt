@@ -82,6 +82,9 @@ internal fun mangaBallOwnCover(value: String, titleId: String): Url? {
     return url?.takeIf { it.host in storageHosts && it.encodedPath.startsWith("/covers/$titleId/") }
 }
 
+internal fun mangaBallFallbackCover(value: String, titleId: String): Url? =
+    mangaBallImageUrl(value)?.takeIf { it.host !in storageHosts || it.encodedPath.startsWith("/covers/$titleId/") }
+
 /** Accept only observed image origins and paths, never use a URL from JSON as a general proxy target. */
 internal fun mangaBallImageUrl(value: String): Url? {
     if (value.length !in 1..2048 || !value.startsWith("https://", ignoreCase = true) ||

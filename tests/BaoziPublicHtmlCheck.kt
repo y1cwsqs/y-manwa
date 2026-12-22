@@ -1,6 +1,10 @@
 package com.liar.jmcomicplus.data.network.baozi
 
 import io.ktor.http.Url
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 
 /** Standalone offline checks for public Baozi pages and strict native chapter pagination. */
@@ -91,5 +95,18 @@ fun main() = runBlocking {
         }
     }.isFailure)
 
-    println("Baozi public list, detail, URL validation and native chapter pagination checks passed")
+    val cancelledCalls = mutableListOf<Url>()
+    val cancelled = async {
+        loadBaoziChapter(chapter, first) { url ->
+            cancelledCalls += url
+            if (url == first) {
+                currentCoroutineContext().cancel()
+                BaoziHtmlPage(first, firstHtml)
+            } else BaoziHtmlPage(second, secondHtml)
+        }
+    }
+    check(runCatching { cancelled.await() }.exceptionOrNull() is CancellationException)
+    check(cancelledCalls == listOf(first))
+
+    println("Baozi public list, detail, URL validation, native chapter pagination and cancellation checks passed")
 }

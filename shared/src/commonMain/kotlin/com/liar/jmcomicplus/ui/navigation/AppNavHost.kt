@@ -151,6 +151,7 @@ import com.liar.jmcomicplus.ui.manwa.manwaMainTabs
 import com.liar.jmcomicplus.ui.manwa.allManwaTabs
 import com.liar.jmcomicplus.ui.manwa.nhentaiTabs
 import com.liar.jmcomicplus.ui.manwa.WnacgHome
+import com.liar.jmcomicplus.ui.manwa.wnacgCatalogTabs
 import com.liar.jmcomicplus.data.network.nicecat.NiceCatApi
 import com.liar.jmcomicplus.data.network.noymanga.NoyMangaApi
 import com.liar.jmcomicplus.ui.nicecat.NiceCatNativeHome
@@ -295,8 +296,6 @@ fun AppNavHost(
     }
 
     val detailTransitionStore = remember { DetailTransitionStore() }
-    var pendingSearchQuery by rememberSaveable { mutableStateOf<String?>(null) }
-    var sourceSearchRequested by rememberSaveable { mutableStateOf(false) }
 
     val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
 
@@ -386,19 +385,17 @@ fun AppNavHost(
                     onSelectSource = onSelectSource,
                     onComicClick = ::openDetail,
                     onReadDownloadedChapter = { comicId, chapterId ->
-                        navController.navigate(Routes.reader(comicId.toLong(), chapterId))
+                        navController.navigate(Routes.reader(comicId.toLong(), chapterId, downloaded = true))
                     },
                     onNavigateToSchedule = { navController.navigate(Routes.SCHEDULE) },
                     onNavigateToDownload = { navController.navigate(Routes.DOWNLOAD) },
                     onNavigateToSearch = {
-                        pendingSearchQuery = null
-                        sourceSearchRequested = settings.activeSource != ComicSources.JM
+                        val sourceId = settings.activeSource
                         navController.navigate(
-                            if (settings.activeSource == ComicSources.JM) Routes.SEARCH else Routes.sourceBrowse(settings.activeSource),
+                            if (sourceId == ComicSources.JM) Routes.search() else Routes.sourceBrowse(sourceId, openSearch = true),
                         )
                     },
                     onNavigateToCategory = {
-                        sourceSearchRequested = false
                         val route = when (settings.activeSource) {
                             ComicSources.JM -> Routes.CATEGORY
                             ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI, ComicSources.NOYMANGA,
@@ -408,9 +405,7 @@ fun AppNavHost(
                         navController.navigate(route)
                     },
                     onNavigateToManwa = {
-                        pendingSearchQuery = null
-                        sourceSearchRequested = true
-                        navController.navigate(Routes.sourceBrowse(ComicSources.MANWA))
+                        navController.navigate(Routes.sourceBrowse(ComicSources.MANWA, openSearch = true))
                     },
                     onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
                     onCheckUpdate = ::openUpdate,
@@ -423,17 +418,25 @@ fun AppNavHost(
                     },
                 )
             }
-            composable(Routes.SEARCH) {
+            composable(
+                Routes.SEARCH,
+                arguments = listOf(navArgument(Routes.ARG_QUERY) { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { entry ->
+                var consumed by rememberSaveable { mutableStateOf(false) }
                 SearchScreen(
                     onBack = { navController.popBackStack() },
                     onComicClick = ::openDetail,
-                    initialQuery = pendingSearchQuery,
-                    onInitialQueryConsumed = { pendingSearchQuery = null },
+                    initialQuery = if (consumed) null else entry.arguments?.read { getStringOrNull(Routes.ARG_QUERY) },
+                    onInitialQueryConsumed = { consumed = true },
                 )
             }
             composable(
                 Routes.SOURCE_BROWSE,
-                arguments = listOf(navArgument(Routes.ARG_SOURCE_ID) { type = NavType.StringType }),
+                arguments = listOf(
+                    navArgument(Routes.ARG_SOURCE_ID) { type = NavType.StringType },
+                    navArgument(Routes.ARG_OPEN_SEARCH) { type = NavType.BoolType; defaultValue = false },
+                    navArgument(Routes.ARG_QUERY) { type = NavType.StringType; nullable = true; defaultValue = null },
+                ),
             ) { entry ->
                 val sourceId = entry.arguments?.read { getString(Routes.ARG_SOURCE_ID) }.orEmpty()
                 val api = ComicSources.registered(sourceId)
@@ -458,19 +461,18 @@ fun AppNavHost(
                         return@composable
                     }
                 }
+                var consumed by rememberSaveable { mutableStateOf(false) }
                 WithSourceSession(sourceId) { ManwaScreen(
                     onBack = { navController.popBackStack() },
                     onComicClick = { comic -> openDetail(comic, null) },
-                    initialSearchOpen = sourceSearchRequested,
-                    initialQuery = pendingSearchQuery,
-                    onInitialQueryConsumed = {
-                        pendingSearchQuery = null
-                        sourceSearchRequested = false
-                    },
+                    initialSearchOpen = !consumed && entry.arguments?.read { getBoolean(Routes.ARG_OPEN_SEARCH) } == true,
+                    initialQuery = if (consumed) null else entry.arguments?.read { getStringOrNull(Routes.ARG_QUERY) },
+                    onInitialQueryConsumed = { consumed = true },
                     api = api,
                     tabs = when (sourceId) {
                         ComicSources.NHENTAI -> nhentaiTabs
                         ComicSources.MANGA18FX -> manga18fxSearchTabs
+                        ComicSources.WNACG -> wnacgCatalogTabs.filter { it.key == "latest" || it.key == "rank-week-0" }
                         ComicSources.NICECAT -> niceCatTabs
                         ComicSources.NOYMANGA -> noyMangaTabs
                         ComicSources.BAOZI -> baoziTabs
@@ -498,8 +500,7 @@ fun AppNavHost(
                     onBack = { navController.popBackStack() },
                     onComicClick = ::openDetail,
                     onSearch = { query ->
-                        pendingSearchQuery = query
-                        navController.navigate(Routes.SEARCH)
+                        navController.navigate(Routes.search(query))
                     },
                 )
             }
@@ -738,10 +739,8 @@ fun AppNavHost(
                     },
                     onSearchTag = { tag ->
                         val sourceId = ComicSources.keyForComicId(comicId)
-                        pendingSearchQuery = tag
-                        sourceSearchRequested = sourceId != ComicSources.JM
                         navController.navigate(
-                            if (sourceId == ComicSources.JM) Routes.SEARCH else Routes.sourceBrowse(sourceId),
+                            if (sourceId == ComicSources.JM) Routes.search(tag) else Routes.sourceBrowse(sourceId, query = tag),
                         )
                     },
                 ) }
@@ -786,6 +785,7 @@ fun AppNavHost(
                 arguments = listOf(
                     navArgument(Routes.ARG_COMIC_ID) { type = NavType.LongType },
                     navArgument(Routes.ARG_CHAPTER_ID) { type = NavType.LongType },
+                    navArgument(Routes.ARG_DOWNLOADED) { type = NavType.BoolType; defaultValue = false },
                 ),
                 enterTransition = { fadeIn(tween(90)) },
                 exitTransition = { fadeOut(tween(90)) },
@@ -798,6 +798,7 @@ fun AppNavHost(
                     comicId = comicId,
                     chapterId = chapterId,
                     onBack = { navController.popBackStack() },
+                    downloadedEntry = entry.arguments?.read { getBoolean(Routes.ARG_DOWNLOADED) } == true,
                 )
             }
         }

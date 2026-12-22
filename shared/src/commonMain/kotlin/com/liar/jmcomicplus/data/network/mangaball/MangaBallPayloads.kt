@@ -134,7 +134,6 @@ private fun JsonObject.card(): MangaBallCard? {
     val image = obj("image")
     val own = image?.obj("cover")?.text("path")?.let { mangaBallOwnCover(it, id) }
     val cover = own ?: sequenceOf("file", "cdn_mangadex", "cdn_mangaupdate", "cdn_mangaupdates")
-        .mapNotNull { image?.text(it)?.let(::mangaBallImageUrl) }
-        .firstOrNull { !it.encodedPath.startsWith("/storage/") }
+        .firstNotNullOfOrNull { field -> image?.text(field)?.let { mangaBallFallbackCover(it, id) } }
     return MangaBallCard(id, name, cover?.toString().orEmpty())
 }

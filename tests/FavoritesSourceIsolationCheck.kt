@@ -18,8 +18,13 @@ fun main() = runBlocking {
     val wn = JmComic(-100_000_042, "Local Wnacg")
     val nh = JmComic(-200_000_042, "Local nhentai")
     val nc = JmComic(-300_000_042, "Local NiceCat")
+    val noy = JmComic(-400_000_042, "Local NoyAcg")
+    val bz = JmComic(-500_000_042, "Local Baozi")
+    val hip = JmComic(-600_000_042, "Local Hipmh")
+    val ball = JmComic(-700_000_042, "Local MangaBall")
     val samples = mapOf(ComicSources.MANWA to manwa, ComicSources.MANGA18FX to fx, ComicSources.WNACG to wn,
-        ComicSources.NHENTAI to nh, ComicSources.NICECAT to nc)
+        ComicSources.NHENTAI to nh, ComicSources.NICECAT to nc, ComicSources.NOYMANGA to noy, ComicSources.BAOZI to bz,
+        ComicSources.HIPMH to hip, ComicSources.MANGABALL to ball)
 
     JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { driver ->
         AppDatabase.Schema.create(driver)
@@ -39,7 +44,22 @@ fun main() = runBlocking {
             check(ids(source) == setOf(book.id))
             check(ids(source, account) == setOf(book.id))
         }
-        check(ids("noymanga", account).isEmpty() && ids("picaweb").isEmpty())
+        check(ids("unknown", account).isEmpty() && ids("picaweb").isEmpty())
+
+        // Upgrading while signed in restores username-keyed JM rows without claiming the guest shelf.
+        val restoredAccount = 300
+        val previousUsername = "legacy-user"
+        db.insertFavorite(previousUsername, 71L, "Legacy account title", "[]", "", 123L)
+        db.insertFavorite(previousUsername, 72L, "Already removed", "[]", "", 124L)
+        db.insertFavorite(previousUsername, hip.id.toLong(), "Older other-source row", "[]", "", 125L)
+        store.change(JmComic(72, "Already removed"), false, restoredAccount)
+        repeat(2) { store.migrateLegacyAccountFavorites(restoredAccount, previousUsername) }
+        val migrated = store.load(restoredAccount, ComicSources.JM).single()
+        check(migrated.id == 71 && migrated.addedAt == 123L)
+        check(store.pending(restoredAccount) == mapOf(72 to false))
+        check(db.selectFavoritesByProfile(previousUsername).executeAsList().single().comicId == hip.id.toLong())
+        check(ids(ComicSources.JM) == setOf(guestJm.id) && ids(ComicSources.JM, account).isEmpty())
+        check(ids(ComicSources.HIPMH, restoredAccount) == setOf(hip.id))
 
         // Claiming guest favorites and explicit writes with a JM account never enqueue other sources.
         store.claimGuestFavorites(account, "")

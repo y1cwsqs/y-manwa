@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -57,6 +58,7 @@ class JmComicRepository : ComicRepository {
 
     private val _settings = MutableStateFlow(AppSettings())
     override val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+    private val settingsLock = Mutex()
 
     private val _favoritesVersion = MutableStateFlow(0)
     override val favoritesVersion: StateFlow<Int> = _favoritesVersion.asStateFlow()
@@ -98,6 +100,9 @@ class JmComicRepository : ComicRepository {
 
         _settings.value = storage.load()
         jmSession.value = JmSession(_settings.value.jmAccountId())
+        jmSession.value.accountId?.let { accountId ->
+            runCatching { localFavoriteStore.migrateLegacyAccountFavorites(accountId, _settings.value.username) }
+        }
         migrateLegacyApiHost()
         _searchHistory.value = storage.loadSearchHistory()
 
@@ -132,9 +137,13 @@ class JmComicRepository : ComicRepository {
     }
 
     private fun persist(transform: (AppSettings) -> AppSettings) {
-        val newValue = transform(_settings.value)
-        storage.save(newValue)
-        _settings.value = newValue
+        runBlocking {
+            settingsLock.withLock {
+                val newValue = transform(_settings.value)
+                storage.save(newValue)
+                _settings.value = newValue
+            }
+        }
     }
 
     private suspend fun <T> safeCall(errorMessage: String? = null, block: suspend () -> ApiResult<T>): ApiResult<T> = try {

@@ -62,16 +62,23 @@ class LocalFavoriteStore(
         }
     }
 
+    /** Restore a signed-in account's old username-keyed rows without claiming device guest rows. */
+    fun migrateLegacyAccountFavorites(accountId: Int, legacyUsername: String) {
+        if (legacyUsername.isBlank() || legacyUsername == DEVICE_PROFILE || legacyUsername.startsWith(ACCOUNT_PREFIX)) return
+        queries.transaction {
+            val target = accountProfile(accountId)
+            for (comic in loadProfile(legacyUsername).filter { it.id > 0 }) {
+                if (intent(accountId, comic.id) != false && !contains(comic.id, accountId)) save(comic, target, comic.addedAt)
+                queries.deleteFavoriteByComic(legacyUsername, comic.id.toLong())
+            }
+        }
+    }
+
     /** Claim only guest JM favorites on explicit login; other sources stay on this device. */
     fun claimGuestFavorites(accountId: Int, legacyUsername: String) {
         queries.transaction {
+            migrateLegacyAccountFavorites(accountId, legacyUsername)
             val target = accountProfile(accountId)
-            if (legacyUsername.isNotBlank() && legacyUsername != DEVICE_PROFILE && !legacyUsername.startsWith(ACCOUNT_PREFIX)) {
-                for (comic in loadProfile(legacyUsername).filter { it.id > 0 }) {
-                    if (intent(accountId, comic.id) != false) save(comic, target, comic.addedAt)
-                    queries.deleteFavoriteByComic(legacyUsername, comic.id.toLong())
-                }
-            }
             for (comic in load(null, ComicSources.JM)) {
                 save(comic, target, comic.addedAt)
                 queries.upsertJmFavoriteIntent(accountId.toLong(), comic.id.toLong(), 1L)

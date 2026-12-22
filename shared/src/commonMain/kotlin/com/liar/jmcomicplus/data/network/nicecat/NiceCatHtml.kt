@@ -33,6 +33,15 @@ internal fun niceCatReaderPath(webId: String): String? =
 
 internal fun niceCatPosterUrl(url: String): String? = url.takeIf(posterUrl::matches)
 
+/** Recognize WebP in a bounded binary response; arbitrary octet streams are not posters. */
+internal fun niceCatHasWebpHeader(bytes: ByteArray): Boolean {
+    if (bytes.size < 20 || bytes.decodeToString(0, 4) != "RIFF" || bytes.decodeToString(8, 12) != "WEBP") return false
+    return when (bytes.decodeToString(12, 16)) {
+        "VP8 ", "VP8L", "VP8X" -> true
+        else -> false
+    }
+}
+
 internal data class NiceCatCard(val webId: String, val name: String, val poster: String)
 
 internal data class NiceCatDetail(

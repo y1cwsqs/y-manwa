@@ -32,6 +32,14 @@ fun main(args: Array<String>) {
         <div class="genres-content"><div><a rel="tag" href="/manga-genre/alternative">Alternative</a></div>
         <a rel="tag" href="/manga-genre/history">History</a></div>
     """).map { it.key } == listOf("genre:alternative", "genre:history"))
+    val seriesTitle = """
+        <title>Read A-Rank - Sea &amp; Sky Manga - Manga18FX</title>
+        <h1>Unrelated heading</h1>
+        <div class="post-title series"><h1>A-Rank - <em>Sea &amp; Sky</em></h1></div>
+    """.trimIndent()
+    check(parseManga18fxDetailTitle(seriesTitle) == "A-Rank - Sea & Sky")
+    check(parseManga18fxDetailTitle("<title>Read A-Rank - Sea &amp; Sky - Manga18FX</title>") == "A-Rank - Sea & Sky")
+    check(parseManga18fxDetailTitle("<h1>Unrelated heading</h1><title>Unavailable - Website</title>") == null)
 
     check(manga18fxBrowseUrl("home", 1) == "$MANGA18FX_BASE/")
     check(manga18fxBrowseUrl("today", 2) == "$MANGA18FX_BASE/page/2")

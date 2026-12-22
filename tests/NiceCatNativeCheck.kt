@@ -90,6 +90,14 @@ fun main(args: Array<String>) {
         cover.replace("comic-posters", "comic-pages"), "$cover?redirect=https://evil.invalid/",
         "$cover#other", "$cover/../secret", "$cover%2fsecret",
     )) check(niceCatPosterUrl(invalid) == null)
+    for (chunk in listOf("VP8 ", "VP8L", "VP8X")) {
+        val webp = "RIFF\u0010\u0000\u0000\u0000WEBP${chunk}\u0004\u0000\u0000\u0000data".encodeToByteArray()
+        check(niceCatHasWebpHeader(webp))
+        check(!niceCatHasWebpHeader(webp.copyOf(12)))
+    }
+    check(!niceCatHasWebpHeader("RIFF....WAVEfmt ....data".encodeToByteArray()))
+    check(!niceCatHasWebpHeader("RIFF....WEBPbogus payload".encodeToByteArray()))
+    check(!niceCatHasWebpHeader("<html>not an image</html>".encodeToByteArray()))
     if (args.isNotEmpty()) checkLiveHtml(File(args.single()))
     println("NiceCat native parser, ID range and poster URL checks passed")
 }
@@ -129,5 +137,6 @@ private fun checkLiveHtml(dir: File) {
     val detail = checkNotNull(parseNiceCatDetail(File(dir, "detail.html").readText(), webId))
     check(detail.card.webId == webId && detail.card.name.isNotBlank() && detail.card.poster.isNotBlank())
     check(File(dir, "detail.html").readText().contains(checkNotNull(niceCatReaderPath(webId))))
+    File(dir, "nicecat-poster.bin").takeIf(File::isFile)?.let { check(niceCatHasWebpHeader(it.readBytes())) }
     println("detail.html: title, poster and official reader link validated")
 }

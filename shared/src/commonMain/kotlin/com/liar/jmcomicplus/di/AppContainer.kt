@@ -68,9 +68,6 @@ object AppContainer {
                     else -> repository.fetchImageBytes(url)
                 }
             },
-            chapterIndexSaver = { comicId, chapters ->
-                downloadedLibrary.saveChapterIndex(comicId, chapters)
-            },
         )
     }
 }

@@ -47,11 +47,12 @@ private fun publicFixtures() {
     val empty = parseMangaBallListing("""{"code":200,"status":"success","data":[],"pagination":{"page":1,"total_pages":0}}""", 1)
     check(empty.cards.isEmpty() && !empty.hasMore)
 
+    val wrongTitleCover = COVER.replace(TITLE, OTHER_TITLE)
     val detail = parseMangaBallDetail("""
         {"code":200,"status":"success","data":{"id":"$TITLE","name":"作品",
            "author":[{"name":"甲"},{"name":"乙"},{"name":"甲"}],"tags":[{"name":"冒险"}],
            "description":["第一段","第二段"],"image":{"cover":{"path":"https://untrusted.invalid/demo.jpg"},
-             "cdn_mangadex":"$ALT_COVER"}}}
+             "file":"$wrongTitleCover","cdn_mangadex":"$ALT_COVER"}}}
     """.trimIndent(), TITLE)
     check(detail.authors == listOf("甲", "乙") && detail.tags == listOf("冒险"))
     check(detail.description == "第一段\n\n第二段" && detail.card.coverUrl == ALT_COVER)

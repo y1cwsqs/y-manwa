@@ -25,8 +25,13 @@ import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,14 +72,25 @@ actual object ProxyController {
     private val bundledCoreAvailable = runCatching {
         File(AndroidAppContext.context.applicationInfo.nativeLibraryDir, "libmihomo.so").isFile
     }.getOrDefault(false)
-    private val _state = MutableStateFlow(ProxyUiState(supported = bundledCoreAvailable, subscriptionUrl = ProxyDefaults.SUBSCRIPTION_URL))
+    private val _state = MutableStateFlow(ProxyUiState(supported = bundledCoreAvailable))
     actual val state: StateFlow<ProxyUiState> = _state.asStateFlow()
 
-    private var process: Process? = null
-    private var providerSnapshot: File? = null
+    private class CoreChild(val process: Process) {
+        // The process-exit callback owns cleanup even after this child is no longer active.
+        var providerSnapshot: File? = null
+    }
+
+    private var child: CoreChild? = null
 
     private data class CoreEndpoint(val port: Int, val secret: String)
     private enum class CoreLaunch(val title: String) { DIRECT("直接执行"), LINKER("linker64") }
+    private data class PreparedCore(
+        val launch: CoreLaunch,
+        val endpoint: CoreEndpoint,
+        val mixedPort: Int,
+        val names: List<String>,
+        val selected: String,
+    )
 
     private enum class CoreOperation(val method: String, val path: String, val title: String) {
         READY("GET", "/version", "检查内核就绪"),
@@ -91,49 +107,87 @@ actual object ProxyController {
     private var eligibleNodes: Set<String> = emptySet()
     // Guarded by startStopMutex and scoped to the current core instance.
     private var userChoseNode = false
+    private var delayJob: Job? = null
+    private var startupMeasurementPending = false
 
     private val repository get() = AppContainer.repository
 
-    actual fun ensureStarted() {
-        if (!bundledCoreAvailable) return
+    private val lifecycleRequests = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val requestLock = Any()
+    private var pendingRequests = 0
+
+    init {
         scope.launch {
-            val settings = runCatching { repository.settings.value }.getOrNull() ?: return@launch
-            forgetHighRateSelection(settings.proxySelectedNode)
-            _state.update {
-                it.copy(
-                    enabled = settings.proxyEnabled,
-                    subscriptionUrl = settings.proxySubscriptionUrl,
-                )
-            }
-            if (settings.proxyEnabled) {
-                startInternal(restart = false)
+            for (request in lifecycleRequests) {
+                startStopMutex.withLock {
+                    try {
+                        request()
+                    } catch (_: CancellationException) {
+                        // A request may be cancelled without cancelling the lifetime worker.
+                        currentCoroutineContext().ensureActive()
+                        _state.update { it.copy(error = "代理操作已取消，请重试") }
+                    } catch (e: Exception) {
+                        _state.update { it.copy(error = subscriptionError(e)) }
+                    } finally {
+                        synchronized(requestLock) {
+                            pendingRequests--
+                            _state.update { it.copy(busy = pendingRequests > 0) }
+                        }
+                        if (startupMeasurementPending) measureDelaysLocked()
+                    }
+                }
             }
         }
     }
 
-    actual fun setEnabled(enabled: Boolean) {
+    // Launching each command directly on IO can reorder UI requests. Keep the old core
+    // and its measurement results behind one lock until a subscription change is complete.
+    private fun enqueueLifecycle(request: suspend () -> Unit) {
         if (!bundledCoreAvailable) return
-        runCatching { repository.updateSettings { it.copy(proxyEnabled = enabled) } }
-        _state.update { it.copy(enabled = enabled, busy = enabled && !it.running, error = "") }
-        scope.launch {
-            if (enabled) startInternal(restart = false) else stopAndIdle()
+        synchronized(requestLock) {
+            pendingRequests++
+            _state.update { it.copy(busy = true) }
+            check(lifecycleRequests.trySend(request).isSuccess)
+        }
+    }
+
+    actual fun ensureStarted() = enqueueLifecycle { startLocked() }
+
+    actual fun setEnabled(enabled: Boolean) = enqueueLifecycle {
+        setupStep("无法保存本机代理设置") {
+            if (repository.settings.value.proxyEnabled != enabled) {
+                repository.updateSettings { it.copy(proxyEnabled = enabled) }
+            }
+        }
+        _state.update { it.copy(error = "") }
+        if (enabled) {
+            startLocked()
+        } else {
+            stopProcessLocked()
+            publishIdle(enabled = false)
         }
     }
 
     actual fun selectNode(name: String) {
-        scope.launch { activateNode(name) }
+        val generation = _state.value.coreGeneration
+        scope.launch { activateNode(name, generation) }
     }
 
-    internal actual suspend fun activateNode(name: String): Boolean = withContext(Dispatchers.IO) {
+    internal actual suspend fun activateNode(name: String): Boolean = activateNode(name, _state.value.coreGeneration)
+
+    private suspend fun activateNode(name: String, generation: Long): Boolean = withContext(Dispatchers.IO) {
         startStopMutex.withLock {
+            currentCoroutineContext().ensureActive()
             val endpoint = activeEndpoint ?: return@withLock false
             val current = _state.value
-            if (!current.enabled || !current.running || current.busy || name !in eligibleNodes) return@withLock false
+            if (!current.enabled || !current.running || current.busy || current.coreGeneration != generation ||
+                name !in eligibleNodes
+            ) return@withLock false
             try {
-                applyNode(endpoint, name)
+                applySelectionLocked(endpoint, name)
                 userChoseNode = true
                 runCatching { repository.updateSettings { it.copy(proxySelectedNode = name) } }
-                _state.update { it.copy(selectedNode = name, error = "") }
+                _state.update { it.copy(error = "") }
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -145,18 +199,28 @@ actual object ProxyController {
     }
 
     actual fun measureDelays() {
-        scope.launch { measureDelaysInternal() }
+        val generation = _state.value.coreGeneration
+        scope.launch {
+            startStopMutex.withLock {
+                if (_state.value.coreGeneration == generation) measureDelaysLocked()
+            }
+        }
     }
 
-    private suspend fun measureDelaysInternal(recoverSelection: Boolean = false) {
-        val (endpoint, initialNode) = startStopMutex.withLock {
-            val current = _state.value
-            val active = activeEndpoint ?: return
-            if (!current.running || current.measuring || eligibleNodes.isEmpty()) return
-            _state.update { it.copy(measuring = true) }
-            active to current.selectedNode
+    private fun measureDelaysLocked() {
+        val current = _state.value
+        val endpoint = activeEndpoint ?: return
+        if (!current.running || current.busy || current.measuring || eligibleNodes.isEmpty()) return
+        val recoverSelection = startupMeasurementPending
+        startupMeasurementPending = false
+        _state.update { it.copy(measuring = true) }
+        delayJob = scope.launch {
+            measureDelaysInternal(endpoint, current.selectedNode, recoverSelection)
         }
-        try {
+    }
+
+    private suspend fun measureDelaysInternal(endpoint: CoreEndpoint, initialNode: String, recoverSelection: Boolean) {
+        val measured = try {
             val target = URLEncoder.encode(DELAY_TEST_URL, "UTF-8").replace("+", "%20")
             val text = try {
                 apiRequest(
@@ -169,43 +233,48 @@ actual object ProxyController {
                 if (e.status != HttpURLConnection.HTTP_GATEWAY_TIMEOUT) throw e
                 "{}"
             }
-            val measured = runCatching {
-                (json.parseToJsonElement(text) as? JsonObject)?.mapNotNull { (name, value) ->
-                    val delay = (value as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
-                    if (delay == null) null else name to delay
-                }?.toMap().orEmpty()
-            }.getOrDefault(emptyMap())
-            startStopMutex.withLock {
-                val current = _state.value
-                if (activeEndpoint != endpoint || !current.running) return@withLock
+            (json.parseToJsonElement(text) as? JsonObject)?.mapNotNull { (name, value) ->
+                val delay = (value as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                if (delay == null) null else name to delay
+            }?.toMap().orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "delay test failed (${e.javaClass.simpleName})")
+            null
+        }
+        startStopMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            val current = _state.value
+            if (activeEndpoint !== endpoint || !current.running) return@withLock
+            try {
+                if (measured == null) return@withLock
                 val delays = current.nodes.associate { it.name to (measured[it.name] ?: -1) }
-                var selected = current.selectedNode
+                _state.update { it.copy(delays = delays) }
+                val selected = current.selectedNode
                 // Keep a healthy saved node, and do not overwrite a manual switch made during this test.
-                if (recoverSelection && !userChoseNode && selected == initialNode && (delays[selected] ?: -1) <= 0) {
+                if (recoverSelection && !_state.value.busy && !userChoseNode && selected == initialNode &&
+                    (delays[selected] ?: -1) <= 0
+                ) {
                     val best = current.nodes.asSequence()
                         .filter { it.name in eligibleNodes }
                         .filter { (delays[it.name] ?: -1) > 0 }
                         .minByOrNull { delays.getValue(it.name) }
                     if (best != null) {
-                        applyNode(endpoint, best.name)
-                        selected = best.name
+                        applySelectionLocked(endpoint, best.name)
                         runCatching {
-                            repository.updateSettings { it.copy(proxySelectedNode = selected, proxyDefaultApplied = true) }
+                            repository.updateSettings { it.copy(proxySelectedNode = best.name, proxyDefaultApplied = true) }
                         }
                     }
                 }
-                _state.update {
-                    it.copy(delays = delays, measuring = false, selectedNode = selected, completedDelayTests = it.completedDelayTests + 1)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "delay test failed (${e.javaClass.simpleName})")
-            startStopMutex.withLock {
-                if (activeEndpoint == endpoint) {
-                    _state.update { it.copy(measuring = false, completedDelayTests = it.completedDelayTests + 1) }
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "delay selection failed (${e.javaClass.simpleName})")
+            } finally {
+                delayJob = null
+                _state.update { it.copy(measuring = false, completedDelayTests = it.completedDelayTests + 1) }
             }
         }
     }
@@ -217,223 +286,226 @@ actual object ProxyController {
         }
     }
 
-    actual fun refreshSubscription(url: String) {
-        val trimmed = url.trim()
-        scope.launch {
-            val shouldRestart = startStopMutex.withLock {
-                _state.update { it.copy(busy = true, error = "") }
-                try {
-                    refreshSubscriptionLocked(trimmed, resolveSubscriptionUrl(trimmed))
-                } catch (e: CancellationException) {
-                    _state.update { it.copy(busy = false) }
-                    throw e
-                } catch (e: Exception) {
-                    _state.update { it.copy(busy = false, error = subscriptionError(e)) }
-                    false
+    actual fun refreshSubscription(url: String) = enqueueLifecycle {
+        val configured = configuredSubscriptionUrl(url)
+        _state.update { it.copy(error = "") }
+        refreshSubscriptionLocked(configured, resolveSubscriptionUrl(configured))
+    }
+
+    private suspend fun refreshSubscriptionLocked(configuredUrl: String, effectiveUrl: String) {
+        val text = setupStep("无法下载或读取订阅") { fetchSubscription(effectiveUrl) }
+        val previousSettings = setupStep("无法读取本机代理设置") { repository.settings.value }
+        val previousCache = setupStep("无法备份本机订阅缓存") { readSubscriptionCacheBytes() }
+        val current = _state.value
+        val previousPayload = child?.takeIf { current.running && processAlive(it.process) }?.let { live ->
+            setupStep("无法读取当前内核节点，未切换订阅") { checkNotNull(live.providerSnapshot).readText() }
+        }
+        val previousNode = current.selectedNode.ifBlank { previousSettings.proxySelectedNode }
+        val previousManualSelection = userChoseNode
+        val preferred = if (configuredSubscriptionUrl(previousSettings.proxySubscriptionUrl) == configuredUrl) {
+            previousNode
+        } else ""
+        var cacheTouched = false
+        var settingsCommitted = false
+        currentCoroutineContext().ensureActive()
+        try {
+            stopProcessLocked()
+            publishIdle(enabled = previousSettings.proxyEnabled)
+            val candidate = prepareCoreLocked(text, preferred, listen = previousSettings.proxyEnabled)
+            // A disabled proxy is validated by the same decoder and whitelist without opening a proxy listener.
+            if (!previousSettings.proxyEnabled) stopProcessLocked()
+            currentCoroutineContext().ensureActive()
+            cacheTouched = true
+            setupStep("无法写入本机订阅缓存") { writeCachedSubscription(effectiveUrl, text) }
+            setupStep("无法保存本机代理设置") {
+                repository.updateSettings {
+                    it.copy(proxySubscriptionUrl = configuredUrl, proxySelectedNode = candidate.selected)
                 }
             }
-            if (shouldRestart) startInternal(restart = true)
+            settingsCommitted = true
+            currentCoroutineContext().ensureActive()
+            if (previousSettings.proxyEnabled) publishPreparedCoreLocked(candidate)
+            _state.update { it.copy(subscriptionUrl = configuredUrl) }
+        } catch (failure: Exception) {
+            val restored = withContext(NonCancellable) {
+                stopProcessLocked()
+                val settingsRestored = !settingsCommitted || runCatching {
+                    repository.updateSettings {
+                        it.copy(
+                            proxySubscriptionUrl = previousSettings.proxySubscriptionUrl,
+                            proxySelectedNode = previousSettings.proxySelectedNode,
+                        )
+                    }
+                }.isSuccess
+                val cacheRestored = !cacheTouched || runCatching { restoreSubscriptionCache(previousCache) }.isSuccess
+                val currentSettings = repository.settings.value
+                _state.update { it.copy(subscriptionUrl = configuredSubscriptionUrl(currentSettings.proxySubscriptionUrl)) }
+                publishIdle(enabled = currentSettings.proxyEnabled)
+                val coreRestored = previousPayload == null || runCatching {
+                    publishPreparedCoreLocked(prepareCoreLocked(previousPayload, previousNode, listen = true))
+                    userChoseNode = previousManualSelection
+                }.onFailure { stopProcessLocked() }.isSuccess
+                settingsRestored && cacheRestored && coreRestored
+            }
+            if (failure is CancellationException) currentCoroutineContext().ensureActive()
+            if (restored) throw failure
+            throw ProxySetupException("${subscriptionError(failure)}；无法完整恢复原订阅，请重试")
         }
     }
 
-    private fun refreshSubscriptionLocked(configuredUrl: String, effectiveUrl: String): Boolean {
-        val text = setupStep("无法下载或读取订阅") { fetchSubscription(effectiveUrl) }
-        setupStep("无法写入本机订阅缓存") { writeCachedSubscription(effectiveUrl, text) }
-        val enabled = setupStep("无法保存本机代理设置") {
+    actual fun resetSubscription() = enqueueLifecycle {
+        _state.update { it.copy(error = "") }
+        val default = defaultSubscriptionUrl()
+        if (default != null) {
+            refreshSubscriptionLocked("", default)
+            return@enqueueLifecycle
+        }
+        // A build without either default clears its local subscription on reset.
+        val enabled = setupStep("无法清除本机代理设置") {
             repository.updateSettings {
-                it.copy(
-                    proxySubscriptionUrl = configuredUrl,
-                    proxySelectedNode = if (it.proxySubscriptionUrl.trim() == configuredUrl &&
-                        !ProxyRateFilter.isHighRate(it.proxySelectedNode)
-                    ) {
-                        it.proxySelectedNode
-                    } else {
-                        ""
-                    },
-                )
+                it.copy(proxySubscriptionUrl = "", proxySelectedNode = "", proxyDefaultApplied = false)
             }
             repository.settings.value.proxyEnabled
         }
-        _state.update { it.copy(subscriptionUrl = configuredUrl, busy = enabled) }
-        return enabled
-    }
-
-    actual fun resetSubscription() {
-        scope.launch {
-            val shouldRestart = startStopMutex.withLock {
-                _state.update { it.copy(busy = true, error = "") }
-                try {
-                    val default = defaultSubscriptionUrl()
-                    if (default != null) {
-                        return@withLock refreshSubscriptionLocked("", default)
-                    }
-                    // A build without either default clears its local subscription on reset.
-                    val enabled = setupStep("无法清除本机代理设置") {
-                        repository.updateSettings {
-                            it.copy(proxySubscriptionUrl = "", proxySelectedNode = "", proxyDefaultApplied = false)
-                        }
-                        repository.settings.value.proxyEnabled
-                    }
-                    stopProcessLocked()
-                    _state.value = ProxyUiState(
-                        supported = bundledCoreAvailable, enabled = enabled, error = "已清除订阅。$ADD_SUBSCRIPTION",
-                        completedDelayTests = _state.value.completedDelayTests,
-                    )
-                    setupStep("订阅设置已清除，但无法删除本机代理缓存") {
-                        val cache = subscriptionFile()
-                        cache.delete()
-                        check(!cache.baseFile.exists())
-                        val config = configFile()
-                        check(!config.exists() || config.delete())
-                    }
-                    false
-                } catch (e: CancellationException) {
-                    _state.update { it.copy(busy = false) }
-                    throw e
-                } catch (e: Exception) {
-                    _state.update { it.copy(busy = false, error = subscriptionError(e)) }
-                    false
-                }
-            }
-            if (shouldRestart) startInternal(restart = true)
+        stopProcessLocked()
+        _state.update { it.copy(subscriptionUrl = "") }
+        publishIdle(enabled, "已清除订阅。$ADD_SUBSCRIPTION")
+        setupStep("订阅设置已清除，但无法删除本机代理缓存") {
+            val cache = subscriptionFile()
+            cache.delete()
+            check(!cache.baseFile.exists())
+            val config = configFile()
+            check(!config.exists() || config.delete())
         }
     }
 
-    private suspend fun startInternal(restart: Boolean) {
-        startStopMutex.withLock {
-            if (_state.value.running && !restart && process?.let(::processAlive) == true) return
-            try {
-                val settings = setupStep("无法读取本机代理设置") { repository.settings.value }
-                if (!settings.proxyEnabled) {
-                    _state.update { it.copy(enabled = false, running = false, busy = false) }
-                    return
-                }
-                stopProcessLocked()
-                forgetHighRateSelection(settings.proxySelectedNode)
-                _state.update {
-                    it.copy(
-                        enabled = true, busy = true, error = "", running = false, nodes = emptyList(), selectedNode = "",
-                        port = 0, delays = emptyMap(), measuring = false,
-                    )
-                }
-                val url = resolveSubscriptionUrl(settings.proxySubscriptionUrl)
-                setupStep("无法准备本机代理存储目录") {
-                    val dir = workDir()
-                    check(dir.isDirectory || dir.mkdirs() || dir.isDirectory)
-                }
-                val cached = setupStep("无法读取本机订阅缓存") { readCachedSubscription(url) }
-                val subscription = cached ?: setupStep("无法下载或读取订阅") { fetchSubscription(url) }.also {
-                    setupStep("无法写入本机订阅缓存") { writeCachedSubscription(url, it) }
-                }
-                val payload = setupStep("无法解析订阅中的 Clash 节点") { EmbeddedProxyConfig.proxiesPayload(subscription) }
-                    ?: throw ProxySetupException("订阅缺少 Clash 节点，请检查订阅是否提供 Clash/Mihomo YAML 格式")
-                val endpoint = setupStep("无法分配本机内核控制端口") {
-                    CoreEndpoint(findFreePort(), UUID.randomUUID().toString())
-                }
-                // First let Mihomo parse the actual YAML names. This phase has no proxy listener,
-                // no subscription policy/provider, and no health checks.
-                setupStep("无法生成或写入本机节点探测配置") {
-                    configFile().writeText(EmbeddedProxyConfig.probeConfig(payload, endpoint.port, endpoint.secret))
-                }
-                val launch = launchCore()
-                val names = awaitProbeNodes(endpoint, launch)
-                if (names.isEmpty()) throw ProxySetupException("订阅没有低于 3 倍或未标注倍率的可用代理节点")
-
-                val mixedPort = setupStep("无法分配本机代理端口") {
-                    generateSequence(::findFreePort).first { it != endpoint.port }
-                }
-                val configuration = setupStep("无法生成或写入本机过滤配置") {
-                    // Never overwrite a provider watched by a running or terminating core.
-                    val snapshot = File.createTempFile("filtered-proxies-", ".yaml", workDir())
-                    providerSnapshot = snapshot
-                    snapshot.writeText(EmbeddedProxyConfig.providerConfig(payload))
-                    configFile().also {
-                        it.writeText(EmbeddedProxyConfig.filteredConfig(
-                            endpoint.port, endpoint.secret, mixedPort, names, snapshot.name,
-                        ))
-                    }
-                }
-                apiRequest(
-                    endpoint = endpoint,
-                    operation = CoreOperation.RELOAD,
-                    body = """{"path":${JsonPrimitive(configuration.absolutePath)}}""",
-                    readTimeoutMillis = 25_000,
-                )
-                var selected = verifyFilteredGroup(endpoint, names)
-                verifyMixedListener(endpoint, mixedPort)
-                eligibleNodes = names.toSet()
-                val saved = settings.proxySelectedNode
-                if (saved in eligibleNodes && saved != selected) {
-                    applyNode(endpoint, saved)
-                    selected = saved
-                }
-                requireCoreRunning(launch, "验证代理配置")
-                if (selected != saved) {
-                    runCatching {
-                        repository.updateSettings {
-                            if (it.proxySelectedNode == saved || it.proxySelectedNode.isBlank()) {
-                                it.copy(proxySelectedNode = selected)
-                            } else it
-                        }
-                    }
-                }
-                activeEndpoint = endpoint
-                ProxyRuntime.setActivePort(mixedPort)
-                _state.update {
-                    it.copy(
-                        enabled = true,
-                        running = true,
-                        busy = false,
-                        nodes = names.map { name -> ProxyNode(name = name) },
-                        selectedNode = selected,
-                        port = mixedPort,
-                        error = "",
-                    )
-                }
-                scope.launch { measureDelaysInternal(recoverSelection = true) }
-            } catch (e: CancellationException) {
-                stopProcessLocked()
-                throw e
-            } catch (e: Exception) {
-                // Never forward a native error, parser response or Throwable message to Logcat or the UI.
-                val error = when (e) {
-                    is ProxySetupException, is SubscriptionException -> e.message.orEmpty()
-                    else -> "初始化内置代理状态失败，请重试"
-                }
-                Log.w(TAG, "内置代理启动失败：$error (${e.javaClass.simpleName})")
-                stopProcessLocked()
-                _state.update {
-                    it.copy(
-                        running = false,
-                        busy = false,
-                        nodes = emptyList(),
-                        selectedNode = "",
-                        delays = emptyMap(),
-                        measuring = false,
-                        port = 0,
-                        error = error,
-                    )
-                }
+    private suspend fun startLocked() {
+        try {
+            val settings = setupStep("无法读取本机代理设置") { repository.settings.value }
+            val configured = configuredSubscriptionUrl(settings.proxySubscriptionUrl)
+            _state.update { it.copy(subscriptionUrl = configured, enabled = settings.proxyEnabled) }
+            forgetHighRateSelection(settings.proxySelectedNode)
+            if (!settings.proxyEnabled) {
+                if (child != null) stopProcessLocked()
+                publishIdle(enabled = false, error = _state.value.error)
+                return
             }
-        }
-    }
-
-    private suspend fun stopAndIdle() {
-        startStopMutex.withLock {
+            if (_state.value.running && child?.process?.let(::processAlive) == true) return
             stopProcessLocked()
-            _state.update {
-                it.copy(
-                    enabled = false,
-                    running = false,
-                    busy = false,
-                    nodes = emptyList(),
-                    selectedNode = "",
-                    delays = emptyMap(),
-                    measuring = false,
-                    port = 0,
-                    error = "",
-                )
+            publishIdle(enabled = true)
+            val url = resolveSubscriptionUrl(configured)
+            val cached = setupStep("无法读取本机订阅缓存") { readCachedSubscription(url) }
+            val subscription = cached ?: setupStep("无法下载或读取订阅") { fetchSubscription(url) }
+            val saved = settings.proxySelectedNode
+            val prepared = prepareCoreLocked(subscription, saved, listen = true)
+            currentCoroutineContext().ensureActive()
+            if (cached == null) {
+                setupStep("无法写入本机订阅缓存") { writeCachedSubscription(url, subscription) }
             }
+            if (prepared.selected != saved) {
+                runCatching {
+                    repository.updateSettings {
+                        if (it.proxySelectedNode == saved || it.proxySelectedNode.isBlank()) {
+                            it.copy(proxySelectedNode = prepared.selected)
+                        } else it
+                    }
+                }
+            }
+            publishPreparedCoreLocked(prepared)
+        } catch (e: CancellationException) {
+            stopProcessLocked()
+            publishIdle(enabled = _state.value.enabled)
+            throw e
+        } catch (e: Exception) {
+            // Never forward a native error, parser response or Throwable message to Logcat or the UI.
+            val error = when (e) {
+                is ProxySetupException, is SubscriptionException -> e.message.orEmpty()
+                else -> "初始化内置代理状态失败，请重试"
+            }
+            Log.w(TAG, "内置代理启动失败：$error (${e.javaClass.simpleName})")
+            stopProcessLocked()
+            publishIdle(enabled = _state.value.enabled, error = error)
+        }
+    }
+
+    private suspend fun prepareCoreLocked(subscription: String, preferred: String, listen: Boolean): PreparedCore {
+        setupStep("无法准备本机代理存储目录") {
+            val dir = workDir()
+            check(dir.isDirectory || dir.mkdirs() || dir.isDirectory)
+        }
+        val payload = setupStep("无法解析订阅中的 Clash 节点") { EmbeddedProxyConfig.proxiesPayload(subscription) }
+            ?: throw ProxySetupException("订阅缺少 Clash 节点，请检查订阅是否提供 Clash/Mihomo YAML 格式")
+        val endpoint = setupStep("无法分配本机内核控制端口") {
+            CoreEndpoint(findFreePort(), UUID.randomUUID().toString())
+        }
+        // The probe has no proxy listener, subscription policies/providers, or health checks.
+        setupStep("无法生成或写入本机节点探测配置") {
+            configFile().writeText(EmbeddedProxyConfig.probeConfig(payload, endpoint.port, endpoint.secret))
+        }
+        val launch = launchCore()
+        val names = awaitProbeNodes(endpoint, launch)
+        if (names.isEmpty()) throw ProxySetupException("订阅没有低于 3 倍或未标注倍率的可用代理节点")
+
+        val mixedPort = if (listen) setupStep("无法分配本机代理端口") {
+            generateSequence(::findFreePort).first { it != endpoint.port }
+        } else 0
+        val configuration = setupStep("无法生成或写入本机过滤配置") {
+            // Never overwrite a provider watched by a running or terminating core.
+            val snapshot = File.createTempFile("filtered-proxies-", ".yaml", workDir())
+            checkNotNull(child).providerSnapshot = snapshot
+            snapshot.writeText(EmbeddedProxyConfig.providerConfig(payload))
+            configFile().also {
+                it.writeText(EmbeddedProxyConfig.filteredConfig(endpoint.port, endpoint.secret, mixedPort, names, snapshot.name))
+            }
+        }
+        apiRequest(
+            endpoint = endpoint,
+            operation = CoreOperation.RELOAD,
+            body = """{"path":${JsonPrimitive(configuration.absolutePath)}}""",
+            readTimeoutMillis = 25_000,
+        )
+        var selected = verifyFilteredGroup(endpoint, names)
+        if (listen) verifyMixedListener(endpoint, mixedPort)
+        if (preferred in names && preferred != selected) {
+            applyNode(endpoint, preferred, names)
+            selected = preferred
+        }
+        requireCoreRunning(launch, "验证代理配置")
+        return PreparedCore(launch, endpoint, mixedPort, names, selected)
+    }
+
+    private fun publishPreparedCoreLocked(core: PreparedCore) {
+        requireCoreRunning(core.launch, "启用代理配置")
+        check(core.mixedPort > 0)
+        eligibleNodes = core.names.toSet()
+        activeEndpoint = core.endpoint
+        ProxyRuntime.setActivePort(core.mixedPort)
+        _state.update {
+            it.copy(
+                enabled = true,
+                running = true,
+                nodes = core.names.map { name -> ProxyNode(name = name) },
+                selectedNode = core.selected,
+                port = core.mixedPort,
+                error = "",
+                coreGeneration = it.coreGeneration + 1,
+            )
+        }
+        startupMeasurementPending = true
+    }
+
+    private fun publishIdle(enabled: Boolean, error: String = "") {
+        _state.update {
+            it.copy(
+                enabled = enabled,
+                running = false,
+                nodes = emptyList(),
+                selectedNode = "",
+                delays = emptyMap(),
+                measuring = false,
+                port = 0,
+                error = error,
+            )
         }
     }
 
@@ -444,10 +516,11 @@ actual object ProxyController {
 
     private fun workDir(): File = File(appContext().filesDir, "proxy")
 
-    private fun resolveSubscriptionUrl(configured: String): String {
-        val url = configured.trim()
-        if (url.isNotEmpty()) return url
-        return defaultSubscriptionUrl() ?: throw ProxySetupException(ADD_SUBSCRIPTION)
+    private fun configuredSubscriptionUrl(url: String): String =
+        url.trim().takeUnless { it == ProxyDefaults.SUBSCRIPTION_URL.trim() }.orEmpty()
+
+    private fun resolveSubscriptionUrl(configured: String): String = configured.ifBlank {
+        defaultSubscriptionUrl() ?: throw ProxySetupException(ADD_SUBSCRIPTION)
     }
 
     private fun defaultSubscriptionUrl(): String? = localDefaultSubscriptionUrl()
@@ -476,15 +549,40 @@ actual object ProxyController {
         null
     }
 
-    private fun writeCachedSubscription(url: String, text: String) {
+    private fun readSubscriptionCacheBytes(): ByteArray? {
+        val cache = subscriptionFile()
+        return try {
+            cache.openRead().use { it.readBytes() }
+        } catch (e: FileNotFoundException) {
+            if (cache.baseFile.exists()) throw e
+            null
+        }
+    }
+
+    private fun writeCachedSubscription(url: String, text: String) =
+        writeSubscriptionCache((subscriptionMarker(url) + "\n" + text).toByteArray(Charsets.UTF_8))
+
+    private fun writeSubscriptionCache(bytes: ByteArray) {
         val cache = subscriptionFile()
         val stream = cache.startWrite()
         try {
-            stream.write((subscriptionMarker(url) + "\n" + text).toByteArray(Charsets.UTF_8))
+            stream.write(bytes)
             cache.finishWrite(stream)
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             cache.failWrite(stream)
             throw e
+        }
+        // Android's AtomicFile can report a failed rename in Logcat rather than throwing.
+        check(readSubscriptionCacheBytes()?.contentEquals(bytes) == true)
+    }
+
+    private fun restoreSubscriptionCache(previous: ByteArray?) {
+        val current = readSubscriptionCacheBytes()
+        if (previous == null) {
+            if (current != null) subscriptionFile().delete()
+            check(readSubscriptionCacheBytes() == null)
+        } else if (current == null || !current.contentEquals(previous)) {
+            writeSubscriptionCache(previous)
         }
     }
 
@@ -513,13 +611,27 @@ actual object ProxyController {
                 start("/system/bin/linker64", binary.absolutePath) to CoreLaunch.LINKER
             }
         }
-        process = started
+        val launched = CoreChild(started)
+        child = launched
         val logThread = Thread({
             runCatching {
                 started.inputStream.use { input ->
                     // A parser error can print parts of private node definitions. Drain without logging.
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (input.read(buffer) != -1) { /* discard */ }
+                }
+            }
+            // destroyForcibly() can return while the core still watches its provider.
+            // Wait for this particular process, without keeping the lifecycle lock held.
+            if (runCatching { started.waitFor() }.isSuccess) {
+                scope.launch {
+                    startStopMutex.withLock {
+                        deleteSnapshot(launched)
+                        if (child === launched) {
+                            stopProcessLocked()
+                            publishIdle(enabled = _state.value.enabled, error = "内置代理内核已退出，请重试")
+                        }
+                    }
                 }
             }
         }, "mihomo-log")
@@ -557,7 +669,7 @@ actual object ProxyController {
     }
 
     private fun requireCoreRunning(launch: CoreLaunch, stage: String) {
-        val running = process ?: throw ProxySetupException("$stage 失败：内核进程未启动")
+        val running = child?.process ?: throw ProxySetupException("$stage 失败：内核进程未启动")
         val exit = try {
             running.exitValue()
         } catch (_: IllegalThreadStateException) {
@@ -575,33 +687,38 @@ actual object ProxyController {
     }
 
     private fun stopProcessLocked() {
-        val running = process
-        val snapshot = providerSnapshot
-        providerSnapshot = null
-        process = null
+        val stopped = child
+        child = null
         activeEndpoint = null
         eligibleNodes = emptySet()
         userChoseNode = false
+        startupMeasurementPending = false
+        delayJob?.cancel()
+        delayJob = null
         ProxyRuntime.clear()
-        if (running != null) {
-            runCatching { running.destroy() }
-            var waited = 0
-            while (waited < 2_000 && processAlive(running)) {
-                Thread.sleep(50)
-                waited += 50
-            }
-            if (processAlive(running)) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        running.destroyForcibly()
-                    } else {
-                        running.destroy()
-                    }
+        val running = stopped?.process ?: return
+        runCatching { running.destroy() }
+        var waited = 0
+        while (waited < 2_000 && processAlive(running)) {
+            Thread.sleep(50)
+            waited += 50
+        }
+        if (processAlive(running)) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    running.destroyForcibly()
+                } else {
+                    running.destroy()
                 }
             }
         }
-        if (running == null || !processAlive(running)) {
-            runCatching { snapshot?.delete() }
+        if (!processAlive(running)) deleteSnapshot(stopped)
+    }
+
+    private fun deleteSnapshot(stopped: CoreChild) {
+        val snapshot = stopped.providerSnapshot ?: return
+        if (runCatching { snapshot.delete() || !snapshot.exists() }.getOrDefault(false)) {
+            stopped.providerSnapshot = null
         }
     }
 
@@ -712,13 +829,21 @@ actual object ProxyController {
         return root ?: throw ProxySetupException("${operation.title}失败：无法解析内核接口响应")
     }
 
-    private fun applyNode(endpoint: CoreEndpoint, node: String) {
-        if (node !in eligibleNodes) throw ProxySetupException("这条线路不在可用代理节点中")
+    private fun applyNode(endpoint: CoreEndpoint, node: String, allowed: Collection<String>) {
+        if (node !in allowed) throw ProxySetupException("这条线路不在可用代理节点中")
         val payload = """{"name":${JsonPrimitive(node)}}"""
         apiRequest(endpoint, CoreOperation.SELECT_NODE, payload)
         if (apiObject(endpoint, CoreOperation.READ_GROUP)["now"].stringValue() != node) {
             throw ProxySetupException("选择代理节点失败：内核未确认此节点")
         }
+    }
+
+    private fun applySelectionLocked(endpoint: CoreEndpoint, node: String) {
+        // The core may accept the PUT before we can read it back. A proof attached to
+        // the previously selected node must no longer be accepted, even for A -> B -> A.
+        _state.update { it.copy(selectedNode = "", selectionRevision = it.selectionRevision + 1) }
+        applyNode(endpoint, node, eligibleNodes)
+        _state.update { it.copy(selectedNode = node) }
     }
 
     private fun verifyMixedListener(endpoint: CoreEndpoint, port: Int) {

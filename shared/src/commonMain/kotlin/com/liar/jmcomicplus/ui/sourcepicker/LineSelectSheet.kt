@@ -37,14 +37,17 @@ fun LineSelectSheet(
     onConfirmed: (String) -> Unit,
     onChooseProxyNode: (() -> Unit)? = null,
 ) {
-    val proxy by ProxyController.state.collectAsStateWithLifecycle()
+    val proxy = ProxyController.state.collectAsStateWithLifecycle().value
     val official = ManwaApi.lines.first()
     val useProxy = proxy.supported
-    val ready = !useProxy || (proxy.running && !proxy.busy && proxy.selectedNode.isNotBlank() && proxy.port in 1..65535)
+    val ready = !useProxy || proxy.hasActiveRoute
     var attempt by remember { mutableStateOf(0) }
-    var latency by remember(ready, proxy.port, proxy.selectedNode, attempt) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(ready, proxy.port, proxy.selectedNode, attempt) {
-        if (ready) latency = ManwaApi.measureAllLines(useProxy = useProxy)[official.baseUrl] ?: -1
+    var latency by remember(ready, proxy.coreGeneration, proxy.selectionRevision, attempt) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(ready, proxy.coreGeneration, proxy.selectionRevision, attempt) {
+        if (ready) {
+            val measured = ManwaApi.measureLine(official.baseUrl, useProxy = useProxy)
+            if (!useProxy || ProxyController.state.value.hasSameRoute(proxy)) latency = measured
+        }
     }
 
     ModalBottomSheet(
@@ -89,7 +92,7 @@ fun LineSelectSheet(
             }
             Button(modifier = Modifier.fillMaxWidth(), enabled = healthy, onClick = {
                 val current = ProxyController.state.value
-                if (useProxy && (!current.running || current.busy || current.port != proxy.port || current.selectedNode != proxy.selectedNode)) {
+                if (useProxy && !current.hasSameActiveRoute(proxy)) {
                     attempt++
                     return@Button
                 }

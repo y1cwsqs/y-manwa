@@ -8,6 +8,7 @@ import com.liar.jmcomicplus.data.network.ComicSourceApi
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
 import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -99,9 +100,10 @@ class ManwaViewModel(
             } else {
                 api.searchComics(keyword = if (api === NhentaiApi) nhentaiNormalizeQuery(state.keyword) else state.keyword, page = nextPage)
             }
+            ensureActive()
             when (result) {
                 is ApiResult.Success -> {
-                    val incoming = result.data.comics
+                    val incoming = result.data.comics.distinctBy(JmComic::id)
                     _uiState.update { s ->
                         s.copy(
                             comics = if (reset) incoming else (s.comics + incoming).distinctBy { it.id },

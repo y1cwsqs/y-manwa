@@ -214,7 +214,7 @@ selectLatestChapterRead:
 SELECT comic_id AS comicId, chapter_id AS chapterId, page_index AS pageIndex, updated_at AS updatedAt
 FROM chapter_reads
 WHERE comic_id = ?
-ORDER BY updated_at DESC
+ORDER BY updated_at DESC, rowid DESC
 LIMIT 1;
 
 -- 本地观看历史:未登录时记录浏览过的漫画(按 profile 隔离)。
@@ -236,8 +236,13 @@ selectWatchHistoryByProfile:
 SELECT comic_id AS comicId, name, author_list AS authorList, cover_url AS coverUrl, viewed_at AS viewedAt
 FROM local_watch_history
 WHERE profile = ?
-ORDER BY viewed_at DESC
+ORDER BY viewed_at DESC, rowid DESC
 LIMIT ?;
+
+selectWatchHistoryMetadataByComic:
+SELECT name, author_list AS authorList, cover_url AS coverUrl
+FROM local_watch_history
+WHERE profile = ? AND comic_id = ?;
 
 clearWatchHistoryByProfile:
 DELETE FROM local_watch_history WHERE profile = ?;

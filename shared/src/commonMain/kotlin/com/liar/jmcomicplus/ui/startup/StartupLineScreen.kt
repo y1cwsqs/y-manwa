@@ -41,12 +41,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liar.jmcomicplus.generated.resources.Res
 import com.liar.jmcomicplus.generated.resources.common_back
 import com.liar.jmcomicplus.proxy.ProxyController
 import com.liar.jmcomicplus.proxy.ProxyDefaults
 import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -54,21 +59,31 @@ import org.jetbrains.compose.resources.stringResource
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun StartupLineScreen(sourceName: String, onBack: () -> Unit, onVerified: () -> Unit) {
-    val proxy by ProxyController.state.collectAsStateWithLifecycle()
+    val proxy = ProxyController.state.collectAsStateWithLifecycle().value
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    var chosen by remember { mutableStateOf<String?>(null) }
+    var chosen by remember(proxy.coreGeneration) { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
+    var verificationJob by remember { mutableStateOf<Job?>(null) }
     var hint by remember { mutableStateOf("") }
     var showSubscription by remember { mutableStateOf(false) }
     var subscription by remember { mutableStateOf("") }
     val defaultSubscription = proxy.subscriptionUrl.isBlank() || proxy.subscriptionUrl.trim() == ProxyDefaults.SUBSCRIPTION_URL
     val canAddSubscription = defaultSubscription && !proxy.running && ProxyDefaults.SUBSCRIPTION_URL.isBlank()
 
-    BackHandler(enabled = !showSubscription, onBack = onBack)
-    LaunchedEffect(Unit) {
+    val goBack = {
+        verificationJob?.cancel()
+        onBack()
+    }
+    BackHandler(enabled = !showSubscription, onBack = goBack)
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { verificationJob?.cancel() }
+    var autoStartRequested by remember { mutableStateOf(false) }
+    LaunchedEffect(proxy.enabled, proxy.running, proxy.busy, proxy.error) {
         val current = ProxyController.state.value
-        if (current.supported && !current.enabled && !current.running && !current.busy && current.error.isBlank()) {
+        if (!autoStartRequested && current.supported && !current.enabled && !current.running &&
+            !current.busy && current.error.isBlank()
+        ) {
+            autoStartRequested = true
             ProxyController.setEnabled(true)
         }
     }
@@ -96,7 +111,7 @@ internal fun StartupLineScreen(sourceName: String, onBack: () -> Unit, onVerifie
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = goBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.common_back))
             }
             Text("选择代理节点", style = MaterialTheme.typography.headlineSmall)
@@ -201,14 +216,20 @@ internal fun StartupLineScreen(sourceName: String, onBack: () -> Unit, onVerifie
             if (checking) return@Button
             checking = true
             hint = ""
-            scope.launch {
+            verificationJob = scope.launch {
                 try {
-                    if (!ProxyController.activateNode(name)) {
+                    if (ProxyController.state.value.coreGeneration != proxy.coreGeneration ||
+                        !ProxyController.activateNode(name)
+                    ) {
                         hint = "内核未能应用这个节点，请重试或换一个节点。"
-                    } else if (verifyStartupProxy(name)) {
-                        onVerified()
                     } else {
-                        hint = "所选节点未通过 HTTPS 检测，请换一个低延迟节点再试。"
+                        val checked = verifyStartupProxy(name, proxy.coreGeneration)
+                        currentCoroutineContext().ensureActive()
+                        if (checked != null && ProxyController.state.value.hasSameActiveRoute(checked)) {
+                            onVerified()
+                        } else {
+                            hint = "所选节点未通过 HTTPS 检测，请换一个低延迟节点再试。"
+                        }
                     }
                 } finally {
                     checking = false

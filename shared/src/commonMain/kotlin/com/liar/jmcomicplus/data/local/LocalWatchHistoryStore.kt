@@ -3,6 +3,7 @@ package com.liar.jmcomicplus.data.local
 import app.cash.sqldelight.db.SqlDriver
 import com.liar.jmcomicplus.data.local.db.AppDatabase
 import com.liar.jmcomicplus.data.model.JmComic
+import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.network.currentEpochSeconds
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -15,14 +16,25 @@ class LocalWatchHistoryStore(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun record(profile: String, comic: JmComic) = try {
-        queries.upsertWatchHistory(
-            profile,
-            comic.id.toLong(),
-            comic.name,
-            json.encodeToString(comic.authorList),
-            comic.coverUrl,
-            currentEpochSeconds(),
-        )
+        queries.transaction {
+            val id = comic.id.toLong()
+            val missingAuthors = comic.authorList.isEmpty()
+            val missingCover = comic.coverUrl.isBlank()
+            val fallbackTitle = comic.name.isBlank() ||
+                (missingAuthors && missingCover && comic.name == ComicSources.displayReference(comic.id))
+            // A downloaded archive may supply only the comic ID and a fallback title.
+            val existing = if (fallbackTitle || missingAuthors || missingCover) {
+                queries.selectWatchHistoryMetadataByComic(profile, id).executeAsOneOrNull()
+            } else null
+            queries.upsertWatchHistory(
+                profile,
+                id,
+                if (fallbackTitle) existing?.name?.takeIf { it.isNotBlank() } ?: comic.name else comic.name,
+                if (missingAuthors) existing?.authorList ?: "[]" else json.encodeToString(comic.authorList),
+                if (missingCover) existing?.coverUrl.orEmpty() else comic.coverUrl,
+                currentEpochSeconds(),
+            )
+        }
     } catch (e: Exception) {
         Unit
     }

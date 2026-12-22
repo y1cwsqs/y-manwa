@@ -179,7 +179,7 @@ class DownloadedLibrary(
     // Construct the exact archive path from IDs, never from a display title or filename.
     internal fun removeCompletedArchive(downloadRoot: Path, comicId: Int, chapterId: Long): ArchiveRemoval =
         runCatching {
-            val comicDir = downloadRoot / "${DownloadPaths.COMIC_FOLDER_PREFIX}$comicId"
+            val comicDir = downloadRoot.downloadComicDir(comicId)
             if (fileSystem.metadataOrNull(comicDir) == null) return@runCatching ArchiveRemoval.Missing
             if (!isLocalDirectory(comicDir)) return@runCatching ArchiveRemoval.Failed
             val archive = comicDir / "$chapterId$CBZ_SUFFIX"
@@ -248,20 +248,34 @@ class DownloadedLibrary(
         }
     }
 
-    fun saveChapterIndex(comicId: Int, chapters: List<Pair<Long, String>>) {
+    fun saveChapterIndex(comicId: Int, chapters: List<Pair<Long, String>>) = saveChapterIndex(root, comicId, chapters)
+
+    internal fun saveChapterIndex(downloadRoot: Path, comicId: Int, chapters: List<Pair<Long, String>>) {
+        if (chapters.isEmpty()) return
         runCatching {
-            val file = comicDirPath(comicId) / CHAPTER_INDEX_FILE
-            writeBytes(
-                file,
-                json.encodeToString(
-                    chapters.map { ChapterTitle(chapterId = it.first, title = it.second) },
-                ).encodeToByteArray(),
-            )
+            val dir = downloadRoot.downloadComicDir(comicId)
+            fileSystem.createDirectories(dir)
+            val file = dir / CHAPTER_INDEX_FILE
+            val combined = chapters.toMap().toMutableMap()
+            for ((chapterId, title) in readChapterIndex(file)) {
+                if (chapterId !in combined) combined[chapterId] = title
+            }
+            val staging = dir / ".$CHAPTER_INDEX_FILE.new"
+            try {
+                writeBytes(
+                    staging,
+                    json.encodeToString(combined.map { (id, title) -> ChapterTitle(id, title) }).encodeToByteArray(),
+                )
+                fileSystem.atomicMove(staging, file)
+            } finally {
+                runCatching { fileSystem.delete(staging, mustExist = false) }
+            }
         }
     }
 
-    fun chapterIndex(comicId: Int): Map<Long, String> = runCatching {
-        val file = comicDirPath(comicId) / CHAPTER_INDEX_FILE
+    fun chapterIndex(comicId: Int): Map<Long, String> = readChapterIndex(comicDirPath(comicId) / CHAPTER_INDEX_FILE)
+
+    private fun readChapterIndex(file: Path): Map<Long, String> = runCatching {
         if (fileSystem.exists(file)) {
             readText(file)
         } else {
@@ -272,10 +286,12 @@ class DownloadedLibrary(
         ?.associate { it.chapterId to it.title }
         .orEmpty()
 
-    fun chapterArchivePath(comicId: Int, chapterId: Long): Path =
-        (rootPath + "/JM$comicId/$chapterId$CBZ_SUFFIX").toPath()
+    fun chapterArchivePath(comicId: Int, chapterId: Long): Path = chapterArchivePath(root, comicId, chapterId)
 
-    private fun comicDirPath(comicId: Int): Path = (rootPath + "/JM$comicId").toPath()
+    internal fun chapterArchivePath(downloadRoot: Path, comicId: Int, chapterId: Long): Path =
+        downloadRoot.downloadComicDir(comicId) / "$chapterId$CBZ_SUFFIX"
+
+    private fun comicDirPath(comicId: Int): Path = root.downloadComicDir(comicId)
 
     @Serializable
     private data class ChapterTitle(
@@ -289,6 +305,8 @@ class DownloadedLibrary(
         const val CHAPTER_INDEX_FILE = "chapters.json"
     }
 }
+
+internal fun Path.downloadComicDir(comicId: Int): Path = this / "${DownloadPaths.COMIC_FOLDER_PREFIX}$comicId"
 
 private fun FileSystem.listOrNull(path: Path): List<Path>? =
     runCatching { list(path) }.getOrNull()

@@ -34,8 +34,7 @@ class UpdateRepository {
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
     suspend fun checkForUpdate(force: Boolean = false) {
-        // Both manual entry points and the automatic check share an in-flight result.
-        if (_state.value == UpdateState.Checking) return
+        // Keep manual requests queued if an automatic check is cancelled by its settings collector.
         mutex.withLock {
             if (!force && checkedOnce) return
             val previous = _state.value

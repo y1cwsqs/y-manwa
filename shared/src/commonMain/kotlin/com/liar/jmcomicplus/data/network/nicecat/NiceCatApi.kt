@@ -32,6 +32,7 @@ internal object NiceCatApi : ComicSourceApi {
 
     private const val MAX_HTML_BYTES = 2L * 1024 * 1024
     private const val MAX_POSTER_BYTES = 12L * 1024 * 1024
+    private const val BINARY_POSTER_TYPE = "application/octet-stream"
     private val posterTypes = setOf("image/webp", "image/jpeg", "image/jpg", "image/png", "image/avif", "image/gif")
 
     private val client by lazy {
@@ -123,8 +124,12 @@ internal object NiceCatApi : ComicSourceApi {
             header(HttpHeaders.Referrer, "$NICECAT_ORIGIN/")
         }.execute { response ->
             response.checkStatus()
-            check(response.mediaType() in posterTypes) { "NiceCat 未返回受支持的封面格式" }
-            response.readBounded(MAX_POSTER_BYTES)
+            val type = response.mediaType()
+            check(type in posterTypes || type == BINARY_POSTER_TYPE) { "NiceCat 未返回受支持的封面格式" }
+            val bytes = response.readBounded(MAX_POSTER_BYTES)
+            // The poster CDN serves extensionless WebP files as application/octet-stream.
+            check(type != BINARY_POSTER_TYPE || niceCatHasWebpHeader(bytes)) { "NiceCat 未返回受支持的封面格式" }
+            bytes
         }
     }
 

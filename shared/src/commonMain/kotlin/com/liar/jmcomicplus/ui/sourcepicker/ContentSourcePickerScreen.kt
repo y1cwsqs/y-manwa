@@ -148,7 +148,8 @@ fun ContentSourcePickerScreen(
     sourceOrder: List<String> = emptyList(),
     onSourceOrderChange: (List<String>) -> Unit = {},
 ) {
-    var selectedId by remember { mutableStateOf(currentSourceId) }
+    var selectedId by remember(currentSourceId) { mutableStateOf(currentSourceId) }
+    val selectedSource = contentSourceEntries.firstOrNull { it.id == selectedId && it.available }
     var sortByName by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -210,8 +211,8 @@ fun ContentSourcePickerScreen(
             )
 
             ConfirmBar(
-                selectedName = selectedId?.let(::contentSourceName),
-                onConfirm = { selectedId?.let(::confirmSource) },
+                selectedName = selectedSource?.name,
+                onConfirm = { selectedSource?.id?.let(::confirmSource) },
             )
         }
     }

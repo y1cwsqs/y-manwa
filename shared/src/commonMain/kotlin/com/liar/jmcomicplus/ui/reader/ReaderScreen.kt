@@ -157,7 +157,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.jetbrains.compose.resources.stringResource
 
-private sealed interface ReaderItem {
+internal sealed interface ReaderItem {
 
     val key: String
 
@@ -188,8 +188,9 @@ fun ReaderScreen(
     comicId: Long,
     chapterId: Long,
     onBack: () -> Unit,
+    downloadedEntry: Boolean = false,
     viewModel: ReaderViewModel = viewModel(key = "reader-$comicId-$chapterId") {
-        ReaderViewModel(comicId, chapterId, AppContainer.repository)
+        ReaderViewModel(comicId, chapterId, AppContainer.repository, downloadedEntry = downloadedEntry)
     },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -218,14 +219,22 @@ fun ReaderScreen(
 
     fun jumpToChapter(chapter: ComicChapter?) {
         if (chapter == null) return
+        isSeekingPage = false
         currentPage = 0
         targetJump = chapter.id to 0
         viewModel.switchChapter(chapter.id)
     }
 
+    fun jumpToPage(page: Int) {
+        val currentChapter = uiState.currentChapter ?: return
+        if (page !in 0 until uiState.currentPageCount) return
+        currentPage = page
+        targetJump = currentChapter.id to page
+    }
+
     val goPreviousPage: () -> Unit = {
         if (currentPage > 0) {
-            currentPage = currentPage - 1
+            jumpToPage(currentPage - 1)
         } else if (uiState.quickChapterSwitch) {
             jumpToChapter(viewModel.previousChapter())
         }
@@ -233,7 +242,7 @@ fun ReaderScreen(
     val goNextPage: () -> Unit = {
         val total = uiState.currentPageCount
         if (currentPage < total - 1) {
-            currentPage = currentPage + 1
+            jumpToPage(currentPage + 1)
         } else if (uiState.quickChapterSwitch) {
             jumpToChapter(viewModel.nextChapter())
         }
@@ -305,30 +314,23 @@ fun ReaderScreen(
                 }
             },
     ) {
-        val currentSource = uiState.currentChapter?.let { uiState.sources[it.id] }
-        when {
-            currentSource == null && uiState.isLoading -> Box(
+        when (val currentSource = uiState.currentSource) {
+            null, ChapterSourceState.Loading -> Box(
                 Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
                 LoadingState()
             }
-            currentSource is ChapterSourceState.Failed || uiState.isError -> Box(
+            is ChapterSourceState.Failed -> Box(
                 Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
                 ErrorState(
-                    message = uiState.errorMsg,
+                    message = currentSource.message,
                     onRetry = viewModel::retryCurrent,
                 )
             }
-            currentSource == null -> Box(
-                Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                LoadingState()
-            }
-            else -> {
+            is ChapterSourceState.Ready -> {
                 val items = remember(
                     uiState.chapters,
                     uiState.currentIndex,
@@ -346,7 +348,6 @@ fun ReaderScreen(
                             viewModel.decodePage(chapterId, index)
                         }
                     },
-                    currentPage = currentPage,
                     seekTarget = if (isSeekingPage) currentPage else -1,
                     onPageSelected = { chapterId, page ->
                         currentPage = page
@@ -361,7 +362,7 @@ fun ReaderScreen(
                     isChapterDownloaded = viewModel::isChapterDownloaded,
                     onChapterClick = { chapter -> jumpToChapter(chapter) },
                     targetJump = targetJump,
-                    onTargetJumpConsumed = { targetJump = null },
+                    onTargetJumpConsumed = { jump -> if (targetJump == jump) targetJump = null },
                     onTap = { position -> handleTap(position, containerHeightState.intValue) },
                     onWheel = { delta ->
                         when (uiState.readMode) {
@@ -390,7 +391,7 @@ fun ReaderScreen(
         }
 
         AnimatedVisibility(
-            visible = barsVisible,
+            visible = barsVisible || uiState.currentSource is ChapterSourceState.Failed,
             enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -428,11 +429,8 @@ fun ReaderScreen(
                 onPageChange = { currentPage = it },
                 onSeekStart = { isSeekingPage = true },
                 onSeekEnd = {
+                    if (isSeekingPage) jumpToPage(currentPage)
                     isSeekingPage = false
-                    val currentId = uiState.currentChapter?.id
-                    if (currentId != null) {
-                        viewModel.reportReadingProgress(currentId, currentPage)
-                    }
                 },
                 onPreviousChapter = {
                     jumpToChapter(viewModel.previousChapter())
@@ -485,7 +483,7 @@ fun ReaderScreen(
     }
 }
 
-private fun buildReaderItems(uiState: ReaderUiState): List<ReaderItem> {
+internal fun buildReaderItems(uiState: ReaderUiState): List<ReaderItem> {
     val chapters = uiState.chapters
     val index = uiState.currentIndex
     if (index !in chapters.indices) return emptyList()
@@ -524,7 +522,7 @@ private fun buildReaderItems(uiState: ReaderUiState): List<ReaderItem> {
     }
 }
 
-private fun anchorTargetIndex(
+internal fun anchorTargetIndex(
     items: List<ReaderItem>,
     anchorKey: String?,
     currentChapterId: Long,
@@ -542,40 +540,49 @@ private fun anchorTargetIndex(
     return items.indexOfFirst { it is ReaderItem.Page && it.chapter.id == currentChapterId }
 }
 
+// A chapter transition can disappear when quick switching is disabled; restore the last real page.
+internal fun ReaderItem.pageAnchor(previous: String?): String? = if (this is ReaderItem.Page) key else previous
+
 @Composable
-private fun AnchorRestoreEffect(
+private fun ReaderPositionEffect(
     items: List<ReaderItem>,
     targetJump: Pair<Long, Int>?,
+    seekTarget: Int,
     currentChapterId: Long,
     resumePageIndex: Int?,
     anchorKey: MutableState<String?>,
-    onTargetJumpConsumed: () -> Unit,
-    restoreReady: MutableState<Boolean>,
+    onTargetJumpConsumed: (Pair<Long, Int>) -> Unit,
+    onVisibleItem: (ReaderItem) -> Unit,
     currentIndex: () -> Int,
     scrollTo: suspend (Int) -> Unit,
 ) {
-    LaunchedEffect(items, targetJump) {
-        restoreReady.value = false
-        targetJump?.let { jump ->
-            val index = items.indexOfFirst {
-                it is ReaderItem.Page && it.chapter.id == jump.first && it.index == jump.second
+    LaunchedEffect(items, targetJump, seekTarget, currentChapterId, resumePageIndex) {
+        // A chapter jump and the ViewModel's selection may arrive in different frames.
+        if (targetJump != null && targetJump.first != currentChapterId) return@LaunchedEffect
+        val requestedPage = seekTarget.takeIf { it >= 0 } ?: targetJump?.second
+        val target = if (requestedPage == null) {
+            anchorTargetIndex(items, anchorKey.value, currentChapterId, resumePageIndex)
+        } else {
+            items.indexOfFirst {
+                it is ReaderItem.Page && it.chapter.id == currentChapterId && it.index == requestedPage
             }
-            if (index >= 0) {
-                anchorKey.value = items[index].key
-                onTargetJumpConsumed()
-                if (index != currentIndex()) scrollTo(index)
-            }
-            restoreReady.value = true
+        }
+        if (target < 0) return@LaunchedEffect
+        if (target != currentIndex()) scrollTo(target)
+        if (seekTarget >= 0) return@LaunchedEffect
+        if (targetJump != null) {
+            anchorKey.value = items[target].key
+            onTargetJumpConsumed(targetJump)
             return@LaunchedEffect
         }
-        val target = anchorTargetIndex(
-            items = items,
-            anchorKey = anchorKey.value,
-            currentChapterId = currentChapterId,
-            resumePageIndex = resumePageIndex,
-        )
-        if (target >= 0 && target != currentIndex()) scrollTo(target)
-        restoreReady.value = true
+
+        // Never infer or save a page from the old index before restoring the anchor.
+        snapshotFlow(currentIndex).collect { index ->
+            items.getOrNull(index)?.let { item ->
+                anchorKey.value = item.pageAnchor(anchorKey.value)
+                onVisibleItem(item)
+            }
+        }
     }
 }
 
@@ -585,7 +592,6 @@ private fun ReaderPageSequence(
     uiState: ReaderUiState,
     readerBackground: Color,
     decode: suspend (Long, Int) -> ApiResult<ImageBitmap>,
-    currentPage: Int,
     seekTarget: Int,
     onPageSelected: (Long, Int) -> Unit,
     onSwitchChapter: (Long) -> Unit,
@@ -593,26 +599,19 @@ private fun ReaderPageSequence(
     isChapterDownloaded: (Long) -> Boolean,
     onChapterClick: (ComicChapter) -> Unit,
     targetJump: Pair<Long, Int>?,
-    onTargetJumpConsumed: () -> Unit,
+    onTargetJumpConsumed: (Pair<Long, Int>) -> Unit,
     onTap: (Offset) -> Unit,
     onWheel: (Float) -> Boolean,
 ) {
     val anchorKeyState = remember { mutableStateOf<String?>(null) }
-    var anchorKey by anchorKeyState
-    var visibleItem by remember { mutableStateOf<ReaderItem?>(null) }
-    val restoreReadyState = remember { mutableStateOf(false) }
-    var restoreReady by restoreReadyState
-
     val currentChapterId = uiState.currentChapter?.id ?: -1L
+    var visibleItem by remember(items, currentChapterId, targetJump, seekTarget) {
+        mutableStateOf<ReaderItem?>(null)
+    }
     val zoomState = remember { mutableFloatStateOf(1f) }
 
-    fun pageTargetIndex(page: Int): Int =
-        items.indexOfFirst {
-            it is ReaderItem.Page && it.chapter.id == currentChapterId && it.index == page
-        }
-
-    LaunchedEffect(visibleItem) {
-        if (seekTarget >= 0) return@LaunchedEffect
+    LaunchedEffect(visibleItem, currentChapterId, targetJump, seekTarget) {
+        if (targetJump != null || seekTarget >= 0) return@LaunchedEffect
         val item = visibleItem ?: return@LaunchedEffect
         when (item) {
             is ReaderItem.Page -> {
@@ -669,40 +668,18 @@ private fun ReaderPageSequence(
         when (uiState.readMode) {
             ReadMode.PageLTR, ReadMode.PageRTL -> {
                 val pagerState = rememberPagerState(pageCount = { items.size })
-                AnchorRestoreEffect(
+                ReaderPositionEffect(
                     items = items,
                     targetJump = targetJump,
+                    seekTarget = seekTarget,
                     currentChapterId = currentChapterId,
                     resumePageIndex = uiState.resumePageIndex,
                     anchorKey = anchorKeyState,
                     onTargetJumpConsumed = onTargetJumpConsumed,
-                    restoreReady = restoreReadyState,
+                    onVisibleItem = { visibleItem = it },
                     currentIndex = { pagerState.currentPage },
                     scrollTo = { pagerState.scrollToPage(it) },
                 )
-                LaunchedEffect(items, restoreReady) {
-                    if (!restoreReady) return@LaunchedEffect
-                    snapshotFlow { pagerState.currentPage }.collect { page ->
-                        items.getOrNull(page)?.let { item ->
-                            if (item is ReaderItem.Page) anchorKey = item.key
-                            visibleItem = item
-                        }
-                    }
-                }
-                LaunchedEffect(currentPage, currentChapterId) {
-                    if (seekTarget >= 0) return@LaunchedEffect
-                    val target = pageTargetIndex(currentPage)
-                    if (target >= 0 && target != pagerState.currentPage) {
-                        pagerState.scrollToPage(target)
-                    }
-                }
-                LaunchedEffect(items, seekTarget, currentChapterId) {
-                    if (seekTarget < 0) return@LaunchedEffect
-                    val target = pageTargetIndex(seekTarget)
-                    if (target >= 0 && target != pagerState.currentPage) {
-                        pagerState.scrollToPage(target)
-                    }
-                }
                 HorizontalPager(
                     state = pagerState,
                     reverseLayout = uiState.readMode == ReadMode.PageRTL,
@@ -728,40 +705,18 @@ private fun ReaderPageSequence(
 
             ReadMode.PageVertical -> {
                 val pagerState = rememberPagerState(pageCount = { items.size })
-                AnchorRestoreEffect(
+                ReaderPositionEffect(
                     items = items,
                     targetJump = targetJump,
+                    seekTarget = seekTarget,
                     currentChapterId = currentChapterId,
                     resumePageIndex = uiState.resumePageIndex,
                     anchorKey = anchorKeyState,
                     onTargetJumpConsumed = onTargetJumpConsumed,
-                    restoreReady = restoreReadyState,
+                    onVisibleItem = { visibleItem = it },
                     currentIndex = { pagerState.currentPage },
                     scrollTo = { pagerState.scrollToPage(it) },
                 )
-                LaunchedEffect(items, restoreReady) {
-                    if (!restoreReady) return@LaunchedEffect
-                    snapshotFlow { pagerState.currentPage }.collect { page ->
-                        items.getOrNull(page)?.let { item ->
-                            if (item is ReaderItem.Page) anchorKey = item.key
-                            visibleItem = item
-                        }
-                    }
-                }
-                LaunchedEffect(currentPage, currentChapterId) {
-                    if (seekTarget >= 0) return@LaunchedEffect
-                    val target = pageTargetIndex(currentPage)
-                    if (target >= 0 && target != pagerState.currentPage) {
-                        pagerState.scrollToPage(target)
-                    }
-                }
-                LaunchedEffect(items, seekTarget, currentChapterId) {
-                    if (seekTarget < 0) return@LaunchedEffect
-                    val target = pageTargetIndex(seekTarget)
-                    if (target >= 0 && target != pagerState.currentPage) {
-                        pagerState.scrollToPage(target)
-                    }
-                }
                 VerticalPager(
                     state = pagerState,
                     key = { items[it].key },
@@ -786,40 +741,18 @@ private fun ReaderPageSequence(
 
             ReadMode.Webtoon, ReadMode.WebtoonGap -> {
                 val listState = rememberLazyListState()
-                AnchorRestoreEffect(
+                ReaderPositionEffect(
                     items = items,
                     targetJump = targetJump,
+                    seekTarget = seekTarget,
                     currentChapterId = currentChapterId,
                     resumePageIndex = uiState.resumePageIndex,
                     anchorKey = anchorKeyState,
                     onTargetJumpConsumed = onTargetJumpConsumed,
-                    restoreReady = restoreReadyState,
+                    onVisibleItem = { visibleItem = it },
                     currentIndex = { listState.firstVisibleItemIndex },
                     scrollTo = { listState.scrollToItem(it) },
                 )
-                LaunchedEffect(items, restoreReady) {
-                    if (!restoreReady) return@LaunchedEffect
-                    snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
-                        items.getOrNull(index)?.let { item ->
-                            if (item is ReaderItem.Page) anchorKey = item.key
-                            visibleItem = item
-                        }
-                    }
-                }
-                LaunchedEffect(currentPage, currentChapterId) {
-                    if (seekTarget >= 0) return@LaunchedEffect
-                    val target = pageTargetIndex(currentPage)
-                    if (target >= 0 && target != listState.firstVisibleItemIndex) {
-                        listState.scrollToItem(target)
-                    }
-                }
-                LaunchedEffect(items, seekTarget, currentChapterId) {
-                    if (seekTarget < 0) return@LaunchedEffect
-                    val target = pageTargetIndex(seekTarget)
-                    if (target >= 0 && target != listState.firstVisibleItemIndex) {
-                        listState.scrollToItem(target)
-                    }
-                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()

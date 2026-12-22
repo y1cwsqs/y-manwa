@@ -8,7 +8,10 @@ import com.liar.jmcomicplus.data.model.ReadingProgress
 import com.liar.jmcomicplus.data.model.Comment
 import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ApiResult
+import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.repository.ComicRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +54,7 @@ class DetailViewModel(
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         load()
@@ -68,20 +72,15 @@ class DetailViewModel(
     }
 
     fun load() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, isError = false, errorMsg = "") }
             val result = if (comicId < 0) {
-                val source = com.liar.jmcomicplus.data.network.ComicSources.forComicId(comicId)
-                when (val loaded = source.loadDetail(comicId)) {
-                    is ApiResult.Success -> {
-                        val favorite = repository.isLocalFavorite(comicId)
-                        ApiResult.Success(loaded.data.copy(isFavorite = favorite))
-                    }
-                    is ApiResult.Error -> loaded
-                }
+                ComicSources.forComicId(comicId).loadDetail(comicId)
             } else {
                 repository.loadComicDetail(comicId)
             }
+            ensureActive()
             when (result) {
                 is ApiResult.Success -> {
                     val loaded = result.data
@@ -131,9 +130,10 @@ class DetailViewModel(
     fun readChapterIds(): Set<Long> = repository.readChapterIds(comicId)
 
     fun submitDownload(comic: JmComic, chapters: List<ComicChapter>) {
-        // 漫蛙 comicId 为负数是正常编码，不能用 < 0 拦截；只拦空章节。
-        if (chapters.isEmpty()) return
-        com.liar.jmcomicplus.di.AppContainer.downloadEngine.submit(comic, chapters)
+        if (ComicSources.keyForComicId(comic.id) == ComicSources.HIPMH) return
+        val readableChapters = chapters.filter { it.id != 0L }
+        if (readableChapters.isEmpty()) return
+        com.liar.jmcomicplus.di.AppContainer.downloadEngine.submit(comic, readableChapters)
     }
 
     fun applyGroupSelection(comic: JmComic, wantFavorite: Boolean, groupIds: Set<Long>) {
@@ -205,6 +205,7 @@ class DetailViewModel(
     }
 
     fun postComment() {
+        if (comicId <= 0) return
         val state = _uiState.value
         val content = state.commentInput.trim()
         if (content.isBlank() || state.postingComment) return

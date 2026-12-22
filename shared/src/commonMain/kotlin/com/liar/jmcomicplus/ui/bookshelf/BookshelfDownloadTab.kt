@@ -69,7 +69,7 @@ fun DownloadTabContent(
         if (tasks.isEmpty()) {
             item { EmptyHint("暂无下载任务") }
         } else {
-            items(tasks, key = { it.chapterId }) { task ->
+            items(tasks, key = { "${it.comicId}-${it.chapterId}" }) { task ->
                 DownloadTaskCard(task, copyTitleLabel, onCopyTitle)
             }
         }

@@ -71,8 +71,8 @@ fun ManwaScreen(
         if (initialQuery != null) {
             viewModel.onSearchTextChange(initialQuery)
             viewModel.submitSearch()
-            onInitialQueryConsumed()
         }
+        if (initialSearchOpen || initialQuery != null) onInitialQueryConsumed()
     }
 
     Scaffold(

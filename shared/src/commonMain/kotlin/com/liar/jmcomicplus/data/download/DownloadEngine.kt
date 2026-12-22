@@ -44,8 +44,6 @@ class DownloadEngine(
     private val chapterImagesProvider: suspend (chapterId: Long) -> ChapterImages?,
 
     private val imageBytesProvider: suspend (chapterId: Long, url: String) -> ByteArray,
-
-    private val chapterIndexSaver: (comicId: Int, chapters: List<Pair<Long, String>>) -> Unit = { _, _ -> },
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val fileSystem = okio.FileSystem.SYSTEM
@@ -61,7 +59,10 @@ class DownloadEngine(
         settingsState.value.downloadSpeedLimit.toLong() * 1024L
     }
 
+    private data class TaskKey(val root: Path, val comicId: Int, val chapterId: Long)
+
     private inner class Task(
+        val root: Path,
         val comicId: Int,
         val comicName: String,
         val chapterId: Long,
@@ -76,14 +77,15 @@ class DownloadEngine(
         var speedBytesPerSecond = 0L
         var state: ChapterDownloadState = ChapterDownloadState.Pending
         var job: Job? = null
-        var completedRoot: Path? = null
+        var refreshPlan = false
 
         var sessionBytes = 0L
     }
 
     private val mutex = Mutex()
-    private val tasks = LinkedHashMap<Long, Task>()
+    private val tasks = LinkedHashMap<TaskKey, Task>()
     private var paused = false
+    private var visibleRoot = taskRoot(paths.root())
 
     private val _taskList = MutableStateFlow<List<DownloadTaskUi>>(emptyList())
     val taskList: StateFlow<List<DownloadTaskUi>> = _taskList.asStateFlow()
@@ -92,13 +94,20 @@ class DownloadEngine(
     val overview: StateFlow<DownloadOverview> = _overview.asStateFlow()
 
     private val archiveRevision = MutableStateFlow(0L)
-    internal val downloadedChanges = combine(
-        archiveRevision,
-        settingsState.map { it.downloadPath }.distinctUntilChanged(),
-    ) { _, _ -> Unit }
-    private val restoredTasks = scope.launch { resumeInterruptedTasks() }
+    private val downloadPathChanges = settingsState.map { it.downloadPath }.distinctUntilChanged()
+    internal val downloadedChanges = combine(archiveRevision, downloadPathChanges) { _, _ -> Unit }
+    private val restoredTasks = visibleRoot.let { startupRoot -> scope.launch { resumeInterruptedTasks(startupRoot) } }
 
     init {
+        scope.launch {
+            downloadPathChanges.collect {
+                val root = taskRoot(paths.root())
+                mutex.withLock {
+                    visibleRoot = root
+                    publishLocked()
+                }
+            }
+        }
         scope.launch {
             while (true) {
                 delay(1_000)
@@ -117,14 +126,20 @@ class DownloadEngine(
 
     fun submit(comic: JmComic, chapters: List<ComicChapter>) {
         if (chapters.isEmpty()) return
-        chapterIndexSaver(comic.id, chapters.map { it.id to it.title })
+        val requestedRoot = paths.root()
         scope.launch {
+            restoredTasks.join()
+            val root = taskRoot(requestedRoot)
             mutex.withLock {
+                val catalog = (comic.chapters + chapters).distinctBy { it.id }
+                library.saveChapterIndex(root, comic.id, catalog.map { it.id to it.title })
                 chapters.forEach { chapter ->
-                    val existing = tasks[chapter.id]
+                    val key = TaskKey(root, comic.id, chapter.id)
+                    val existing = tasks[key]
                     if (existing != null && (existing.job != null || existing.state != ChapterDownloadState.Completed)) return@forEach
-                    if (hasCurrentDownload(comic.id, chapter.id)) return@forEach
-                    tasks[chapter.id] = Task(
+                    if (hasDownload(root, comic.id, chapter.id)) return@forEach
+                    tasks[key] = Task(
+                        root = root,
                         comicId = comic.id,
                         comicName = comic.name,
                         chapterId = chapter.id,
@@ -138,28 +153,26 @@ class DownloadEngine(
         }
     }
 
-    private suspend fun resumeInterruptedTasks() {
-        val root = paths.root()
-        val comicDirs = fileSystem.listOrNull(root.toPath()) ?: return
-        comicDirs.filter { it.name.startsWith(DownloadPaths.COMIC_FOLDER_PREFIX) && it.name.dropPrefixIsDigits() }
+    private suspend fun resumeInterruptedTasks(root: Path) {
+        val comicDirs = fileSystem.listOrNull(root) ?: return
+        comicDirs.filter { it.name.startsWith(DownloadPaths.COMIC_FOLDER_PREFIX) }
             .forEach { comicDir ->
                 val comicId = comicDir.name.removePrefix(DownloadPaths.COMIC_FOLDER_PREFIX).toIntOrNull() ?: return@forEach
+                if (comicDir != root.downloadComicDir(comicId)) return@forEach
                 val snapshot = runCatching {
                     fileSystem.list(comicDir)
                 }.getOrNull() ?: return@forEach
-                snapshot.filter { it.name.endsWith(PARTS_DIR_SUFFIX) }.forEach { partsDir ->
+                snapshot.filter { it.name.endsWith(PARTS_DIR_SUFFIX) }.forEach parts@{ partsDir ->
                     val chapterId = partsDir.name.removeSuffix(PARTS_DIR_SUFFIX).removePrefix(".").toLongOrNull()
-                        ?: return@forEach
-                    val snapshotFile = partsDir / TASK_SNAPSHOT_FILE
-                    if (!fileSystem.exists(snapshotFile)) return@forEach
-                    val taskSnapshot = runCatching {
-                        json.decodeFromString<TaskSnapshot>(readText(snapshotFile))
-                    }.getOrNull() ?: return@forEach
-                    if (taskSnapshot.comicId != comicId || taskSnapshot.chapterId != chapterId) return@forEach
-                    if (hasCurrentDownload(comicId, chapterId)) return@forEach
+                        ?: return@parts
+                    if (partsDir.name != ".$chapterId$PARTS_DIR_SUFFIX") return@parts
+                    val taskSnapshot = readTaskSnapshot(partsDir, comicId, chapterId) ?: return@parts
+                    if (hasDownload(root, comicId, chapterId)) return@parts
+                    val key = TaskKey(root, comicId, chapterId)
                     mutex.withLock {
-                        if (tasks.containsKey(chapterId)) return@withLock
-                        tasks[chapterId] = Task(
+                        if (tasks.containsKey(key)) return@withLock
+                        tasks[key] = Task(
+                            root = root,
                             comicId = comicId,
                             comicName = taskSnapshot.comicName,
                             chapterId = chapterId,
@@ -230,16 +243,15 @@ class DownloadEngine(
             val counts = mutableMapOf<ArchiveRemoval, Int>()
             for (comic in request.comics.distinctBy { it.comicId }) {
                 for (chapter in comic.chapters.distinctBy { it.chapterId }) {
-                    val task = tasks[chapter.chapterId]?.takeIf { it.comicId == comic.comicId }
+                    val key = TaskKey(root, comic.comicId, chapter.chapterId)
+                    val task = tasks[key]
                     val outcome = if (task != null && (task.job != null || task.state != ChapterDownloadState.Completed)) {
                         ArchiveRemoval.Busy
                     } else {
                         library.removeCompletedArchive(root, comic.comicId, chapter.chapterId)
                     }
-                    if ((outcome == ArchiveRemoval.Removed || outcome == ArchiveRemoval.Missing) &&
-                        task != null && task.completedRoot == root
-                    ) {
-                        tasks.remove(chapter.chapterId)
+                    if (outcome == ArchiveRemoval.Removed || outcome == ArchiveRemoval.Missing) {
+                        tasks.remove(key)
                     }
                     counts[outcome] = (counts[outcome] ?: 0) + 1
                 }
@@ -268,7 +280,7 @@ class DownloadEngine(
 
     private suspend fun runTask(task: Task) {
         var completed = false
-        var completedRoot: Path? = null
+        var failure: Exception? = null
         try {
             val started = mutex.withLock {
                 if (paused || task.state != ChapterDownloadState.Pending) false else {
@@ -278,12 +290,21 @@ class DownloadEngine(
                 }
             }
             if (!started) return
-            val comicDir = paths.comicDir(task.comicId).toPath()
+            val comicDir = task.root.downloadComicDir(task.comicId)
             ensureComicTitle(comicDir, task.comicName)
             val partsDir = comicDir / ".${task.chapterId}$PARTS_DIR_SUFFIX"
+            val saved = readTaskSnapshot(partsDir, task.comicId, task.chapterId)
             prepareTask(task)
+            if (saved?.version != OFFLINE_INFO_VERSION || saved.imageUrls != task.imageUrls || saved.decode != task.decode) {
+                // Position-based part names are valid only for the plan that created them.
+                // Clear old pages before replacing task.json, so an interruption cannot bless stale bytes.
+                if (fileSystem.exists(partsDir)) {
+                    fileSystem.list(partsDir).filter { it.name.startsWith(offlinePartName("")) }
+                        .forEach { fileSystem.delete(it, mustExist = false) }
+                }
+            }
             writeTaskSnapshot(task, partsDir)
-            val archivePath = comicDir / "${task.chapterId}.cbz"
+            val archivePath = library.chapterArchivePath(task.root, task.comicId, task.chapterId)
             val pages = task.imageUrls.mapIndexed { index, url -> partFileName(url, index) }
             val info = OfflinePageInfo(
                 OFFLINE_INFO_VERSION, task.chapterId, checkNotNull(task.decode), task.imageUrls.map(::originalPageName),
@@ -307,6 +328,7 @@ class DownloadEngine(
                             if (existingSize <= 0L) {
                                 val bytes = downloadWithRetry(task.chapterId, url)
                                 speedLimiter.acquire(bytes.size)
+                                currentCoroutineContext().ensureActive()
                                 writeImageFile(staged, bytes)
                                 size = bytes.size.toLong()
                             } else {
@@ -330,29 +352,28 @@ class DownloadEngine(
                 }
             }
 
-            currentCoroutineContext().ensureActive()
-            CbzWriter.pack(partsDir, archivePath, pages, info)
+            val context = currentCoroutineContext()
+            CbzWriter.pack(partsDir, archivePath, pages, info) { context.ensureActive() }
             completed = true
-            completedRoot = runCatching { fileSystem.canonicalize(archivePath).parent?.parent }.getOrNull()
             withContext(NonCancellable) {
                 runCatching { fileSystem.deleteRecursively(partsDir) }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutex.withLock {
-                task.state = ChapterDownloadState.Failed(e.message ?: "下载失败")
-                publishLocked()
-            }
+            failure = e
         } finally {
             withContext(NonCancellable) {
                 mutex.withLock {
                     task.job = null
+                    if (failure is PageDownloadFailure) task.refreshPlan = true
                     if (completed) {
-                        task.completedRoot = completedRoot
                         task.state = ChapterDownloadState.Completed
                         publishLocked()
                         archiveRevision.value++
+                    } else if (task.state is ChapterDownloadState.Downloading) {
+                        task.state = ChapterDownloadState.Failed(failure?.message ?: "下载已中断，请重试")
+                        publishLocked()
                     }
                 }
                 scheduleLocked()
@@ -361,11 +382,12 @@ class DownloadEngine(
     }
 
     private suspend fun prepareTask(task: Task) {
-        if (task.decode == null || task.imageUrls.isEmpty()) {
+        if (task.refreshPlan || task.decode == null || task.imageUrls.isEmpty()) {
             val images = chapterImagesProvider(task.chapterId)?.takeIf { it.urls.isNotEmpty() }
                 ?: throw IllegalStateException("章节图片列表获取失败")
             task.imageUrls = images.urls
             task.decode = PageDecodeOptions.online(task.chapterId, images)
+            task.refreshPlan = false
         }
         mutex.withLock {
             currentCoroutineContext().ensureActive()
@@ -385,14 +407,18 @@ class DownloadEngine(
             try {
                 return imageBytesProvider(chapterId, url).also { check(it.isNotEmpty()) { "收到空图片，请重试" } }
             } catch (e: CancellationException) {
-                throw e
+                // A provider-local timeout/cancellation is a failed page; a paused job stays cancelled.
+                currentCoroutineContext().ensureActive()
+                lastError = e
             } catch (e: Exception) {
                 lastError = e
-                if (attempt + 1 < DOWNLOAD_RETRY_COUNT) delay(RETRY_BACKOFF_BASE_MILLIS * (1L shl attempt))
             }
+            if (attempt + 1 < DOWNLOAD_RETRY_COUNT) delay(RETRY_BACKOFF_BASE_MILLIS * (1L shl attempt))
         }
-        throw lastError ?: IllegalStateException("图片下载失败")
+        throw PageDownloadFailure(lastError)
     }
+
+    private class PageDownloadFailure(cause: Exception?) : Exception(cause?.message ?: "图片下载失败", cause)
 
     private fun writeImageFile(path: okio.Path, bytes: ByteArray) {
         fileSystem.createDirectories(path.parent!!)
@@ -420,6 +446,10 @@ class DownloadEngine(
         writeImageFile(partsDir / TASK_SNAPSHOT_FILE, json.encodeToString(snapshot).encodeToByteArray())
     }
 
+    private fun readTaskSnapshot(partsDir: Path, comicId: Int, chapterId: Long): TaskSnapshot? =
+        runCatching { json.decodeFromString<TaskSnapshot>(readText(partsDir / TASK_SNAPSHOT_FILE)) }.getOrNull()
+            ?.takeIf { it.comicId == comicId && it.chapterId == chapterId }
+
     private fun ensureComicTitle(comicDir: Path, comicName: String) {
         runCatching {
             fileSystem.createDirectories(comicDir)
@@ -430,16 +460,27 @@ class DownloadEngine(
         }
     }
 
-    private fun hasCurrentDownload(comicId: Int, chapterId: Long): Boolean =
+    private fun taskRoot(configured: String): Path = canonicalRoot(configured.toPath(normalize = true))
+
+    private fun canonicalRoot(path: Path): Path {
+        // A new root may not exist yet. Canonicalize its nearest existing parent to keep
+        // task keys stable even after the directory is created or opened via an alias.
+        val canonical = runCatching { fileSystem.canonicalize(path) }.getOrNull()
+        if (canonical != null) return canonical
+        val parent = path.parent ?: return path
+        return canonicalRoot(parent) / path.name
+    }
+
+    private fun hasDownload(root: Path, comicId: Int, chapterId: Long): Boolean =
         runCatching {
-            val archive = paths.chapterArchive(comicId, chapterId).toPath()
+            val archive = library.chapterArchivePath(root, comicId, chapterId)
             if (!fileSystem.exists(archive)) return@runCatching false
             val source = LocalChapterSource(archive)
             if (chapterId > 0) source.pageInfo?.chapterId == chapterId else source.pageCount > 0
         }.getOrDefault(false)
 
     private fun publishLocked() {
-        val list = tasks.values.map { task ->
+        val list = tasks.values.filter { it.root == visibleRoot }.map { task ->
             DownloadTaskUi(
                 comicId = task.comicId,
                 comicName = task.comicName,
@@ -463,7 +504,7 @@ class DownloadEngine(
         val fractions = unfinished.map { it.progressFraction }
         val percent = if (fractions.isEmpty()) 0 else (fractions.sum() / fractions.size * 100).toInt()
         return DownloadOverview(
-            isRunning = !paused && active.isNotEmpty() || unfinished.any { it.state == ChapterDownloadState.Pending },
+            isRunning = !paused && (active.isNotEmpty() || unfinished.any { it.state == ChapterDownloadState.Pending }),
             totalProgressPercent = percent,
             totalSpeedBytesPerSecond = active.sumOf { it.speedBytesPerSecond },
             totalDownloadedBytes = active.sumOf { it.downloadedBytes },
@@ -501,9 +542,6 @@ internal fun partFileName(url: String, index: Int): String {
     } ?: "jpg"
     return "${index.toString().padStart(5, '0')}.$ext"
 }
-
-private fun String.dropPrefixIsDigits(): Boolean =
-    removePrefix(DownloadPaths.COMIC_FOLDER_PREFIX).toIntOrNull() != null
 
 private fun okio.FileSystem.listOrNull(path: okio.Path): List<okio.Path>? =
     runCatching { list(path) }.getOrNull()

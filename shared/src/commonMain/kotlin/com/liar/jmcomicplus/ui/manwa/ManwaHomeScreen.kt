@@ -47,6 +47,7 @@ import com.liar.jmcomicplus.ui.components.ErrorState
 import com.liar.jmcomicplus.ui.components.LoadingState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -121,9 +122,11 @@ class ManwaHomeViewModel(
             )
         }
         loadJob = viewModelScope.launch {
-            when (val result = api.homeList(page = page, tag = tab.tag, sort = tab.sort)) {
+            val result = api.homeList(page = page, tag = tab.tag, sort = tab.sort)
+            ensureActive()
+            when (result) {
                 is ApiResult.Success -> {
-                    val incoming = result.data.comics
+                    val incoming = result.data.comics.distinctBy(JmComic::id)
                     _uiState.update { current ->
                         current.copy(
                             comics = if (reset) incoming else (current.comics + incoming).distinctBy { it.id },
@@ -234,7 +237,7 @@ fun ManwaHomeScreen(
                                 onComicClick = onComicClick,
                             )
                         }
-                        if (catalogNavigation != null && uiState.hasMore) {
+                        if (uiState.hasMore) {
                             Column(Modifier.align(Alignment.CenterHorizontally), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (uiState.errorMsg.isNotBlank()) Text(uiState.errorMsg, color = MaterialTheme.colorScheme.error)
                                 TextButton(onClick = viewModel::loadMore, enabled = !uiState.loadingMore) {

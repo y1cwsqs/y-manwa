@@ -9,8 +9,15 @@ import okio.use
 
 object CbzWriter {
 
-    internal fun pack(sourceDir: Path, targetArchive: Path, pages: List<String>, info: OfflinePageInfo) {
+    internal fun pack(
+        sourceDir: Path,
+        targetArchive: Path,
+        pages: List<String>,
+        info: OfflinePageInfo,
+        checkActive: () -> Unit,
+    ) {
         val fileSystem = FileSystem.SYSTEM
+        checkActive()
         require(pages.isNotEmpty() && pages.size == info.pageCount && pages.distinct().size == pages.size)
         val parent = targetArchive.parent!!
         fileSystem.createDirectories(parent)
@@ -20,6 +27,7 @@ object CbzWriter {
                 val zip = ZipOutputStream(sink)
                 try {
                     for (name in pages) {
+                        checkActive()
                         val bytes = fileSystem.source(sourceDir / offlinePartName(name)).buffer().use { it.readByteArray() }
                         check(bytes.isNotEmpty()) { "下载图片不完整，请重试" }
                         zip.putNextEntry(ZipEntry(name))
@@ -35,6 +43,7 @@ object CbzWriter {
                 }
             }
             // The old archive stays readable until the replacement is completely written.
+            checkActive()
             fileSystem.atomicMove(staging, targetArchive)
         } finally {
             runCatching { fileSystem.delete(staging, mustExist = false) }

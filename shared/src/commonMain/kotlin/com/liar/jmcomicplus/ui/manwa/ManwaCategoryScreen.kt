@@ -42,6 +42,8 @@ import com.liar.jmcomicplus.ui.components.EmptyState
 import com.liar.jmcomicplus.ui.components.ErrorState
 import com.liar.jmcomicplus.ui.components.LoadingState
 import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +68,7 @@ data class ManwaCategoryUiState(
 class ManwaCategoryViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ManwaCategoryUiState())
     val uiState: StateFlow<ManwaCategoryUiState> = _uiState.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         load(reset = true)
@@ -103,27 +106,33 @@ class ManwaCategoryViewModel : ViewModel() {
         val state = _uiState.value
         if (state.loading && !reset) return
         val page = if (reset) 1 else state.page + 1
+        loadJob?.cancel()
         _uiState.update {
-            it.copy(loading = reset, loadingMore = !reset, errorMsg = "", page = page)
+            it.copy(
+                loading = reset, loadingMore = !reset, errorMsg = "",
+                comics = if (reset) emptyList() else it.comics,
+            )
         }
-        viewModelScope.launch {
-            val current = _uiState.value
-            when (val result = ManwaApi.list(
+        loadJob = viewModelScope.launch {
+            val result = ManwaApi.list(
                 page = page,
-                tag = current.tag,
-                gender = current.gender,
-                area = current.area,
-                sort = current.sort,
-                end = current.end,
-            )) {
+                tag = state.tag,
+                gender = state.gender,
+                area = state.area,
+                sort = state.sort,
+                end = state.end,
+            )
+            ensureActive()
+            when (result) {
                 is ApiResult.Success -> {
-                    val incoming = result.data.comics
+                    val incoming = result.data.comics.distinctBy(JmComic::id)
                     _uiState.update { s ->
                         s.copy(
                             comics = if (reset) incoming else (s.comics + incoming).distinctBy { it.id },
                             loading = false,
                             loadingMore = false,
-                            hasMore = incoming.isNotEmpty(),
+                            hasMore = incoming.isNotEmpty() && result.data.hasMore,
+                            page = page,
                         )
                     }
                 }
@@ -245,6 +254,10 @@ fun ManwaCategoryScreen(
                             ) {
                                 when {
                                     uiState.loadingMore -> LoadingState()
+                                    uiState.errorMsg.isNotBlank() && uiState.hasMore -> {
+                                        Text(uiState.errorMsg, color = MaterialTheme.colorScheme.error)
+                                        TextButton(onClick = viewModel::loadMore) { Text("重试加载更多") }
+                                    }
                                     uiState.hasMore -> TextButton(onClick = viewModel::loadMore) { Text("加载更多") }
                                     else -> Text("没有更多了")
                                 }

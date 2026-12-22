@@ -10,13 +10,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liar.jmcomicplus.data.network.ComicSources
@@ -45,6 +46,7 @@ fun App(
         AppViewModel(AppContainer.repository, AppContainer.updateRepository)
     },
 ) {
+    val startupNavigation = viewModel { StartupNavigation() }
     val settings by appViewModel.settings.collectAsStateWithLifecycle()
     val updateState = appViewModel.updateState.collectAsStateWithLifecycle().value
     var automaticUpdateAnnounced by rememberSaveable { mutableStateOf(false) }
@@ -85,7 +87,7 @@ fun App(
 
             SystemBarStyleEffect(isDark = darkTheme)
 
-            var stage by remember { mutableStateOf<StartupStage>(StartupStage.Source) }
+            var stage by startupNavigation.stage
             fun enterSource(id: String) {
                 AppContainer.repository.updateSettings { it.copy(activeSource = id) }
                 stage = StartupStage.Home
@@ -105,13 +107,15 @@ fun App(
             ) {
                 if (stage != StartupStage.Home) AppWallpaperLayer(Modifier.matchParentSize())
                 when (val currentStage = stage) {
-                    is StartupStage.Node -> StartupLineScreen(
-                        sourceName = contentSourceName(currentStage.sourceId),
-                        onBack = { stage = StartupStage.Source },
-                        onVerified = {
-                            if (stage === currentStage) enterSource(currentStage.sourceId)
-                        },
-                    )
+                    is StartupStage.Node -> key(currentStage) {
+                        StartupLineScreen(
+                            sourceName = contentSourceName(currentStage.sourceId),
+                            onBack = { if (stage === currentStage) stage = StartupStage.Source },
+                            onVerified = {
+                                if (stage === currentStage) enterSource(currentStage.sourceId)
+                            },
+                        )
+                    }
                     StartupStage.Source -> ContentSourcePickerScreen(
                         currentSourceId = settings.activeSource.ifBlank { ComicSources.MANWA },
                         usage = settings.sourceUsageSeconds,
@@ -132,9 +136,15 @@ fun App(
     }
 }
 
+// Keep the stage across Activity recreation, not across process death: a new process must
+// pass through the startup gate again before any proxy-required source opens.
+private class StartupNavigation : ViewModel() {
+    val stage = mutableStateOf<StartupStage>(StartupStage.Source)
+}
+
 private sealed interface StartupStage {
     data object Source : StartupStage
-    data class Node(val sourceId: String) : StartupStage
+    class Node(val sourceId: String) : StartupStage
     data object Home : StartupStage
 }
 

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.ui.graphics.vector.ImageVector
+import io.ktor.http.encodeURLParameter
 
 object Routes {
     const val HOME = "home"
@@ -22,8 +23,6 @@ object Routes {
     const val WALLPAPER = "wallpaper"
     const val LOGIN = "login"
     const val JM_REGISTER = "jm-register"
-    const val SEARCH = "search"
-    const val SOURCE_BROWSE = "source-browse/{sourceId}"
     const val MANWA_CATEGORY = "manwa-category"
     const val CATEGORY = "category"
     const val HISTORY = "history"
@@ -38,20 +37,34 @@ object Routes {
     const val ARG_CHAPTER_ID = "chapterId"
     const val ARG_GENRE = "genre"
     const val ARG_SOURCE_ID = "sourceId"
+    const val ARG_QUERY = "query"
+    const val ARG_OPEN_SEARCH = "openSearch"
+    const val ARG_DOWNLOADED = "downloaded"
 
+    const val SEARCH = "search?$ARG_QUERY={$ARG_QUERY}"
+    const val SOURCE_BROWSE = "source-browse/{$ARG_SOURCE_ID}?$ARG_OPEN_SEARCH={$ARG_OPEN_SEARCH}&$ARG_QUERY={$ARG_QUERY}"
     const val DETAIL = "detail/{$ARG_COMIC_ID}"
     const val NICECAT_READER = "nicecat-reader/{$ARG_COMIC_ID}"
     const val NOYMANGA_READER = "noymanga-reader/{$ARG_COMIC_ID}"
-    const val READER = "reader/{$ARG_COMIC_ID}/{$ARG_CHAPTER_ID}"
+    const val READER = "reader/{$ARG_COMIC_ID}/{$ARG_CHAPTER_ID}?$ARG_DOWNLOADED={$ARG_DOWNLOADED}"
     const val GROUP_EDITOR = "group-editor?groupId={groupId}"
 
     fun detail(comicId: Int): String = "detail/$comicId"
     fun niceCatReader(comicId: Int): String = "nicecat-reader/$comicId"
     fun noyMangaReader(comicId: Int): String = "noymanga-reader/$comicId"
 
-    fun sourceBrowse(sourceId: String): String = "source-browse/$sourceId"
+    fun search(query: String? = null): String = withQuery("search", query)
 
-    fun reader(comicId: Long, chapterId: Long): String = "reader/$comicId/$chapterId"
+    fun sourceBrowse(sourceId: String, openSearch: Boolean = false, query: String? = null): String {
+        val base = "source-browse/$sourceId" + if (openSearch) "?$ARG_OPEN_SEARCH=true" else ""
+        return withQuery(base, query)
+    }
+
+    private fun withQuery(route: String, query: String?): String = if (query == null) route else
+        "$route${if ('?' in route) '&' else '?'}$ARG_QUERY=${query.encodeURLParameter()}"
+
+    fun reader(comicId: Long, chapterId: Long, downloaded: Boolean = false): String =
+        "reader/$comicId/$chapterId" + if (downloaded) "?$ARG_DOWNLOADED=true" else ""
 
     fun groupEditor(groupId: Long?): String = "group-editor?groupId=${groupId ?: -1L}"
 }

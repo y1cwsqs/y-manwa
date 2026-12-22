@@ -31,6 +31,8 @@ private val genreSlug = Regex("[a-z0-9][a-z0-9-]{0,99}")
 private val officialHref = Regex("""(?:(?:https?:)?//(?:www\.)?manga18fx\.com)?(/(?!/)[^\s\\]*)""", RegexOption.IGNORE_CASE)
 private val markup = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 private val jsonScript = Regex("""<script\b([^>]*)>(.*?)</script\s*>""", markup)
+private val seriesHeading = Regex("""<h1\b[^>]*>(.*?)</h1\s*>""", markup)
+private val brandedTitle = Regex("""<title\b[^>]*>\s*(?:Read\s+)?([^<]+?)\s+-\s+Manga18FX\s*</title\s*>""", markup)
 
 internal fun isManga18fxSlug(value: String): Boolean = mangaSlug.matches(value)
 
@@ -57,6 +59,12 @@ internal fun parseManga18fxCategories(html: String): List<Manga18fxCategory> =
 internal fun parseManga18fxDetailCategories(html: String): List<Manga18fxCategory> =
     elementsWithClass(html, "div", "genres-content").flatMap { parseCategoryLinks(it.body, includeSpecial = false) }
         .distinctBy { it.key }.toList()
+
+/** Prefer the visible series title; the document title adds SEO text and may contain hyphens in the name. */
+internal fun parseManga18fxDetailTitle(html: String): String? =
+    elementsWithClass(html, "div", "post-title").firstNotNullOfOrNull { element ->
+        seriesHeading.find(element.body)?.groupValues?.get(1)?.let(::plainText)?.takeIf(String::isNotBlank)
+    } ?: brandedTitle.find(html)?.groupValues?.get(1)?.let(::plainText)?.takeIf(String::isNotBlank)
 
 private fun parseCategoryLinks(html: String, includeSpecial: Boolean): List<Manga18fxCategory> = anchorTag.findAll(html)
     .mapNotNull { anchor ->

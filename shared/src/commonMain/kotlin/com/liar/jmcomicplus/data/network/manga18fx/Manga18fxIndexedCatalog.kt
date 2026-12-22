@@ -29,9 +29,7 @@ internal class Manga18fxIndexedCatalog(
             ?: error("Manga18FX 作品尚未建立本地索引，请从列表或搜索重新进入")
         val html = getHtml("$MANGA18FX_BASE/manga/$slug")
         rememberCategories(parseManga18fxDetailCategories(html))
-        val name = Regex("""<title>\s*(?:Read\s+)?([^-<]+?)\s*-""")
-            .find(html)?.groupValues?.getOrNull(1)?.let(::unescapeManga18fxHtml)
-            ?: slug.replace('-', ' ')
+        val name = parseManga18fxDetailTitle(html) ?: slug.replace('-', ' ')
         val cover = Regex("""<img[^>]+(?:data-src|src)="(https?://[^"]*?/webtoon/[^"]+\.(?:jpg|jpeg|png|webp))"""")
             .find(html)?.groupValues?.getOrNull(1)
 

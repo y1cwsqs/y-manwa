@@ -21,7 +21,20 @@ data class ProxyUiState(
     val error: String = "",
     // Changes exactly once when a test finishes, even on a timeout or unchanged results.
     val completedDelayTests: Long = 0,
-)
+    // Ports and names can be reused. A check must belong to this exact core and selection.
+    internal val coreGeneration: Long = 0,
+    internal val selectionRevision: Long = 0,
+) {
+    internal val hasActiveRoute: Boolean
+        get() = enabled && running && !busy && selectedNode.isNotBlank() && port in 1..65535
+
+    internal fun hasSameRoute(previous: ProxyUiState): Boolean =
+        running && previous.running && coreGeneration == previous.coreGeneration &&
+            selectionRevision == previous.selectionRevision && port == previous.port && selectedNode == previous.selectedNode
+
+    internal fun hasSameActiveRoute(previous: ProxyUiState): Boolean =
+        hasActiveRoute && previous.hasActiveRoute && hasSameRoute(previous)
+}
 
 object ProxyDefaults {
     // Published with the maintainer's authorization. A user-provided subscription takes priority.

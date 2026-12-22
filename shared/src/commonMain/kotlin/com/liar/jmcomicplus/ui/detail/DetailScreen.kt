@@ -116,7 +116,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.SubcomposeAsyncImage
 import com.liar.jmcomicplus.data.model.ComicChapter
@@ -264,14 +267,19 @@ fun DetailScreen(
     val isNhentai = nhentaiGalleryId(comicId.toLong()) != null
     val sourceKey = ComicSources.keyForComicId(comicId)
     val nativeReadingAvailable = sourceKey != ComicSources.HIPMH
-    val showSiteReactions = !isNhentai && onOpenOfficialReader == null &&
-        sourceKey !in setOf(ComicSources.HIPMH, ComicSources.MANGABALL)
+    val showSiteReactions = sourceKey == ComicSources.JM
+    // Some list cards only carry a preview title with a sentinel chapter ID (0).
+    val chapters = remember(displayComic.chapters) { displayComic.chapters.filter { it.id != 0L }.distinctBy(ComicChapter::id) }
     var showCommentSheet by rememberSaveable(comicId) { mutableStateOf(false) }
     var showFavoriteSheet by rememberSaveable(comicId) { mutableStateOf(false) }
     var showDownloadSheet by rememberSaveable(comicId) { mutableStateOf(false) }
     var checkedChapterIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     var readChapterIds by remember(comicId) { mutableStateOf(viewModel.readChapterIds()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, comicId) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { readChapterIds = viewModel.readChapterIds() }
+    }
 
     var checkedFavorite by remember { mutableStateOf(false) }
     var checkedGroupIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -291,12 +299,14 @@ fun DetailScreen(
     val statusBarTopPx = WindowInsets.statusBars.getTop(density)
     val listState = rememberLazyListState()
     val chapterCatalogDescending by viewModel.chapterCatalogDescending.collectAsStateWithLifecycle()
-    val catalogChapters = remember(displayComic.chapters, chapterCatalogDescending) {
-        displayComic.chapters.inCatalogOrder(chapterCatalogDescending)
+    val catalogChapters = remember(chapters, chapterCatalogDescending) {
+        chapters.inCatalogOrder(chapterCatalogDescending)
     }
 
-    LaunchedEffect(selectedTab, comicId) {
-        if (selectedTab == TAB_REVIEWS) {
+    LaunchedEffect(selectedTab, visibleTabIds, comicId) {
+        if (selectedTab !in visibleTabIds) {
+            selectedTab = TAB_INFO
+        } else if (selectedTab == TAB_REVIEWS) {
             viewModel.ensureCommentsLoaded()
         }
     }
@@ -346,7 +356,7 @@ fun DetailScreen(
     }
 
     BackHandler(
-        enabled = !showCommentSheet && !showFavoriteSheet && !isExiting,
+        enabled = !(showCommentSheet && showSiteReactions) && !showFavoriteSheet && !isExiting,
         onBack = startExit,
     )
 
@@ -372,8 +382,7 @@ fun DetailScreen(
         } else {
             null
         }
-        val target = displayComic.chapters.firstOrNull { it.id == resumeTarget }
-            ?: displayComic.chapters.firstOrNull()
+        val target = chapters.firstOrNull { it.id == resumeTarget } ?: chapters.firstOrNull()
         target?.let { onStartReading(comicId.toLong(), it.id) }
     }
 
@@ -445,7 +454,7 @@ fun DetailScreen(
                             isFavorite = displayComic.isFavorite,
                             isLiked = displayComic.isLiked,
                             onFavoriteClick = { showFavoriteSheet = true },
-                            onDownloadClick = if (!nativeReadingAvailable || (onOpenOfficialReader != null && displayComic.chapters.isEmpty())) null else {
+                            onDownloadClick = if (!nativeReadingAvailable || chapters.isEmpty()) null else {
                                 { checkedChapterIds = emptySet(); showDownloadSheet = true }
                             },
                             onToggleLike = if (showSiteReactions) viewModel::toggleLike else null,
@@ -477,8 +486,8 @@ fun DetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(stringResource(Res.string.detail_chapters))
-                                        if (displayComic.chapters.isNotEmpty()) {
-                                            CountPill(count = displayComic.chapters.size)
+                                        if (chapters.isNotEmpty()) {
+                                            CountPill(count = chapters.size)
                                         }
                                     }
                                 },
@@ -586,7 +595,7 @@ fun DetailScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
-                        else -> {
+                        selectedTab == TAB_REVIEWS && showSiteReactions -> {
                             commentsContent(
                                 comments = uiState.comments,
                                 isLoading = uiState.commentsLoading,
@@ -619,14 +628,14 @@ fun DetailScreen(
             )
 
             AnimatedVisibility(
-                visible = selectedTab == TAB_REVIEWS,
+                visible = selectedTab == TAB_REVIEWS && showSiteReactions,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(120)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
                         end = 16.dp,
-                        bottom = if (displayComic.chapters.isNotEmpty()) 88.dp else 16.dp,
+                        bottom = if (chapters.isNotEmpty()) 88.dp else 16.dp,
                     ),
             ) {
                 ExtendedFloatingActionButton(
@@ -643,7 +652,7 @@ fun DetailScreen(
             }
 
             AnimatedVisibility(
-                visible = nativeReadingAvailable && (displayComic.chapters.isNotEmpty() || (onOpenOfficialReader != null && !uiState.isLoading && !uiState.isError)),
+                visible = nativeReadingAvailable && (chapters.isNotEmpty() || (onOpenOfficialReader != null && !uiState.isLoading && !uiState.isError)),
                 enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it / 2 }),
                 exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { it / 2 }),
                 modifier = Modifier
@@ -654,14 +663,14 @@ fun DetailScreen(
                     ),
             ) {
                 ExtendedFloatingActionButton(
-                    onClick = if (displayComic.chapters.isNotEmpty()) readFirstChapter else onOpenOfficialReader ?: {},
+                    onClick = if (chapters.isNotEmpty()) readFirstChapter else onOpenOfficialReader ?: {},
                     icon = {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = null,
                         )
                     },
-                    text = { Text(if (displayComic.chapters.isEmpty()) "打开官网阅读" else stringResource(Res.string.detail_start_reading)) },
+                    text = { Text(if (chapters.isEmpty()) "打开官网阅读" else stringResource(Res.string.detail_start_reading)) },
                 )
             }
 
@@ -746,13 +755,13 @@ fun DetailScreen(
 
     val downloadSubmittedMessage = stringResource(Res.string.download_task_submitted)
     val toastHost = LocalToastHost.current
-    val allChecked = checkedChapterIds.containsAll(displayComic.chapters.map { it.id }) &&
-        displayComic.chapters.isNotEmpty()
+    val allChecked = chapters.isNotEmpty() && chapters.all { it.id in checkedChapterIds }
+    val canShowDownloads = showDownloadSheet && nativeReadingAvailable && chapters.isNotEmpty()
     ChecklistSheet(
-            visible = showDownloadSheet,
+            visible = canShowDownloads,
             onDismiss = { showDownloadSheet = it },
             title = stringResource(Res.string.detail_download_chapters),
-            items = buildList {
+            items = if (!canShowDownloads) emptyList() else buildList {
 
                 add(
                     ChecklistItem(
@@ -761,19 +770,19 @@ fun DetailScreen(
                         subtitle = stringResource(
                             Res.string.detail_download_selected_count_format,
                             checkedChapterIds.size,
-                            displayComic.chapters.size,
+                            chapters.size,
                         ),
                         checked = allChecked,
                         onClick = {
                             checkedChapterIds = if (allChecked) {
                                 emptySet()
                             } else {
-                                displayComic.chapters.mapTo(HashSet()) { it.id }
+                                chapters.mapTo(HashSet()) { it.id }
                             }
                         },
                     ),
                 )
-                displayComic.chapters.forEach { chapter ->
+                chapters.forEach { chapter ->
                     add(
                         ChecklistItem(
                             key = chapter.id,
@@ -793,7 +802,7 @@ fun DetailScreen(
                 }
             },
             onConfirm = {
-                val selected = displayComic.chapters.filter { it.id in checkedChapterIds }
+                val selected = chapters.filter { it.id in checkedChapterIds }
                 if (selected.isNotEmpty()) {
                     viewModel.submitDownload(displayComic, selected)
                     scope.launch {
@@ -807,7 +816,7 @@ fun DetailScreen(
             },
         )
 
-    if (showCommentSheet) {
+    if (showCommentSheet && showSiteReactions) {
         CommentComposerSheet(
             isLoggedIn = uiState.isLoggedIn,
             input = uiState.commentInput,

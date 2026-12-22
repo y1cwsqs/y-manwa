@@ -101,13 +101,15 @@ class BookshelfStore(
 
     fun addComicsToGroups(comics: List<JmComic>, groupIds: Set<Long>) {
         if (comics.isEmpty() || groupIds.isEmpty()) return
-        val validGroupIds = groupIds.intersect(groups().mapTo(HashSet()) { it.id })
-        if (validGroupIds.isEmpty()) return
-        val now = currentEpochSeconds()
-        comics.distinctBy { it.id }.forEach { comic ->
-            upsertEntry(comic, now)
-            validGroupIds.forEach { groupId ->
-                queries.insertMember(groupId, comic.id.toLong(), now)
+        queries.transaction {
+            val validGroupIds = groupIds.intersect(groups().mapTo(HashSet()) { it.id })
+            if (validGroupIds.isEmpty()) return@transaction
+            val now = currentEpochSeconds()
+            comics.distinctBy { it.id }.forEach { comic ->
+                upsertEntry(comic, now)
+                validGroupIds.forEach { groupId ->
+                    queries.insertMember(groupId, comic.id.toLong(), now)
+                }
             }
         }
     }
@@ -144,16 +146,7 @@ class BookshelfStore(
     }
 
     fun updateEntryUpdateAt(comic: JmComic) = try {
-        queries.upsertEntry(
-            comic.id.toLong(),
-            comic.name,
-            json.encodeToString(comic.authorList),
-            comic.coverUrl,
-            comic.updateAt,
-            queries.selectEntry(comic.id.toLong()).executeAsOneOrNull()?.lastReadAt ?: 0L,
-            queries.selectEntry(comic.id.toLong()).executeAsOneOrNull()?.addedAt
-                ?: currentEpochSeconds(),
-        )
+        queries.transaction { upsertEntry(comic, currentEpochSeconds()) }
     } catch (e: Exception) {
         Unit
     }
@@ -165,14 +158,15 @@ class BookshelfStore(
     }
 
     private fun upsertEntry(comic: JmComic, now: Long) {
+        val previous = queries.selectEntry(comic.id.toLong()).executeAsOneOrNull()
         queries.upsertEntry(
             comic.id.toLong(),
             comic.name,
             json.encodeToString(comic.authorList),
             comic.coverUrl,
-            comic.updateAt,
-            0L,
-            now,
+            comic.updateAt.takeIf { it > 0 } ?: previous?.updateAt ?: 0L,
+            previous?.lastReadAt ?: 0L,
+            previous?.addedAt ?: now,
         )
     }
 

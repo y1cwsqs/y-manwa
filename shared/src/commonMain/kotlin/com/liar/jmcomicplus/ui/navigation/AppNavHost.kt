@@ -167,7 +167,7 @@ import com.liar.jmcomicplus.ui.nicecat.NoyMangaSessionContent
 import com.liar.jmcomicplus.ui.nicecat.noyMangaTabs
 import com.liar.jmcomicplus.ui.nicecat.noyMangaOfficialBook
 import com.liar.jmcomicplus.ui.nicecat.PicaWebHome
-import com.liar.jmcomicplus.ui.nicecat.BaoziMangaHome
+import com.liar.jmcomicplus.ui.manwa.baoziTabs
 import com.liar.jmcomicplus.ui.settings.SettingsScreen
 import com.liar.jmcomicplus.ui.wallpaper.AppWallpaperLayer
 import com.liar.jmcomicplus.ui.wallpaper.LocalAppWallpaper
@@ -274,6 +274,7 @@ private fun GlobalCoverFlight(
 @Composable
 fun AppNavHost(
     onReturnToSourcePicker: () -> Unit,
+    onSelectSource: (String) -> Unit,
     modifier: Modifier = Modifier,
     updateState: UpdateState = UpdateState.Idle,
     onAutomaticUpdateAnnounced: () -> Unit = {},
@@ -380,6 +381,7 @@ fun AppNavHost(
                 popExitTransition = { fadeOut(tween(90)) },
             ) {
                 TopLevelTabs(
+                    onSelectSource = onSelectSource,
                     onComicClick = ::openDetail,
                     onReadDownloadedChapter = { comicId, chapterId ->
                         navController.navigate(Routes.reader(comicId.toLong(), chapterId))
@@ -397,7 +399,7 @@ fun AppNavHost(
                         sourceSearchRequested = false
                         val route = when (settings.activeSource) {
                             ComicSources.JM -> Routes.CATEGORY
-                            ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI, ComicSources.NOYMANGA -> Routes.sourceBrowse(settings.activeSource)
+                            ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI, ComicSources.NOYMANGA, ComicSources.BAOZI -> Routes.sourceBrowse(settings.activeSource)
                             else -> Routes.MANWA_CATEGORY
                         }
                         navController.navigate(route)
@@ -468,6 +470,7 @@ fun AppNavHost(
                         ComicSources.MANGA18FX -> manga18fxSearchTabs
                         ComicSources.NICECAT -> niceCatTabs
                         ComicSources.NOYMANGA -> noyMangaTabs
+                        ComicSources.BAOZI -> baoziTabs
                         else -> allManwaTabs
                     },
                     searchScope = when (sourceId) {
@@ -810,6 +813,7 @@ fun AppNavHost(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TopLevelTabs(
+    onSelectSource: (String) -> Unit,
     onComicClick: (JmComic, Rect?) -> Unit,
     onReadDownloadedChapter: (Int, Long) -> Unit,
     onNavigateToSchedule: () -> Unit,
@@ -863,6 +867,7 @@ private fun TopLevelTabs(
                 }
             }
             TopLevelPager(
+                onSelectSource = onSelectSource,
                 pagerState = pagerState,
                 destinations = destinations,
                 bookshelfTab = BookshelfTab.entries[bookshelfTabIndex],
@@ -910,6 +915,7 @@ private fun TopLevelTabs(
             },
         ) { innerPadding ->
             TopLevelPager(
+                onSelectSource = onSelectSource,
                 pagerState = pagerState,
                 destinations = destinations,
                 bookshelfTab = BookshelfTab.entries[bookshelfTabIndex],
@@ -939,6 +945,7 @@ private fun TopLevelTabs(
 
 @Composable
 private fun TopLevelPager(
+    onSelectSource: (String) -> Unit,
     pagerState: PagerState,
     destinations: List<TopLevelDestination>,
     bookshelfTab: BookshelfTab,
@@ -970,6 +977,7 @@ private fun TopLevelPager(
     ) { page ->
         when (destinations[page]) {
             TopLevelDestination.Home -> HomeTab(
+                onSelectSource = onSelectSource,
                 isSelected = pagerState.settledPage == page,
                 onComicClick = onComicClick,
                 onNavigateToCategory = onNavigateToCategory,
@@ -1007,6 +1015,7 @@ private fun WithSourceSession(sourceId: String, content: @Composable () -> Unit)
 
 @Composable
 private fun HomeTab(
+    onSelectSource: (String) -> Unit,
     isSelected: Boolean,
     onComicClick: (JmComic, Rect?) -> Unit,
     onNavigateToCategory: () -> Unit,
@@ -1074,8 +1083,6 @@ private fun HomeTab(
                             isTopmost = isSelected && !showSourcePicker,
                             onComicClick = { comic -> onComicClick(comic, null) },
                         )
-                        // The WebView proxy override is process-wide; release this session when leaving Home.
-                        BAOZI_MANGA_SOURCE -> if (isSelected) BaoziMangaHome(isTopmost = !showSourcePicker)
                         PICA_WEB_SOURCE -> OptionalOfficialSource(
                             title = "哔咔漫画",
                             reason = "未接入原生目录和阅读。可按需通过 App 内置代理打开网页选线。",
@@ -1090,6 +1097,7 @@ private fun HomeTab(
                             tabs = when (settings.activeSource) {
                                 ComicSources.JM -> jm18Tabs
                                 ComicSources.NHENTAI -> nhentaiTabs
+                                ComicSources.BAOZI -> baoziTabs
                                 else -> manwaMainTabs
                             },
                         )
@@ -1102,8 +1110,8 @@ private fun HomeTab(
             ContentSourcePickerScreen(
                 currentSourceId = settings.activeSource,
                 onConfirm = { id ->
-                    AppContainer.repository.updateSettings { it.copy(activeSource = id) }
                     showSourcePicker = false
+                    onSelectSource(id)
                 },
                 onDismiss = { showSourcePicker = false },
                 usage = settings.sourceUsageSeconds,

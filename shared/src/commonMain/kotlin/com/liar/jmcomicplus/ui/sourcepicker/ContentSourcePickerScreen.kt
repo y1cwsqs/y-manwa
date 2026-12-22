@@ -69,13 +69,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liar.jmcomicplus.data.network.ComicSources
-import com.liar.jmcomicplus.proxy.ProxyController
 import com.liar.jmcomicplus.ui.navigation.ContentSourceEntry
 import com.liar.jmcomicplus.ui.navigation.contentSourceEntries
 import com.liar.jmcomicplus.ui.navigation.contentSourceName
 import com.liar.jmcomicplus.ui.navigation.PICA_WEB_SOURCE
 import com.liar.jmcomicplus.ui.navigation.BAOZI_MANGA_SOURCE
-import com.liar.jmcomicplus.ui.navigation.isOfficialWebSource
 import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 
 /**
@@ -147,7 +145,6 @@ fun ContentSourcePickerScreen(
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     usage: Map<String, Long> = emptyMap(),
-    onChooseProxyNode: (() -> Unit)? = null,
     sourceOrder: List<String> = emptyList(),
     onSourceOrderChange: (List<String>) -> Unit = {},
 ) {
@@ -155,17 +152,10 @@ fun ContentSourcePickerScreen(
     var sortByName by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var showLineSheet by remember { mutableStateOf(false) }
-
-    // Let the Manwa sheet handle Back first. Otherwise use the same destination as the header arrow.
-    BackHandler(enabled = !showLineSheet && onDismiss != null) { onDismiss?.invoke() }
+    BackHandler(enabled = onDismiss != null) { onDismiss?.invoke() }
 
     fun confirmSource(id: String) {
         if (contentSourceEntries.none { it.id == id && it.available }) return
-        if (id == ComicSources.WNACG) {
-            val proxy = ProxyController.state.value
-            if (proxy.supported && !proxy.enabled && !proxy.busy) ProxyController.setEnabled(true)
-        }
         onConfirm(id)
     }
 
@@ -176,7 +166,7 @@ fun ContentSourcePickerScreen(
             .filter { it.name.contains(searchQuery.trim(), true) || it.domain.contains(searchQuery.trim(), true) }
             .let { if (sortByName) it.sortedBy { e -> e.name } else it }
     }
-    val canReorder = !sortByName && searchQuery.isBlank() && !showLineSheet
+    val canReorder = !sortByName && searchQuery.isBlank()
 
     Box(
         modifier = modifier
@@ -215,34 +205,17 @@ fun ContentSourcePickerScreen(
                 },
                 onSelect = { id ->
                     selectedId = id
-                    if (id == ComicSources.MANWA) showLineSheet = true
-                    else if (isOfficialWebSource(id) || id in setOf(ComicSources.MANGA18FX, ComicSources.WNACG,
-                            ComicSources.NHENTAI, ComicSources.NICECAT, ComicSources.NOYMANGA)) confirmSource(id)
+                    confirmSource(id)
                 },
             )
 
             ConfirmBar(
                 selectedName = selectedId?.let(::contentSourceName),
-                onConfirm = {
-                    when (selectedId) {
-                        "manwa" -> showLineSheet = true
-                        else -> selectedId?.let(::confirmSource)
-                    }
-                },
+                onConfirm = { selectedId?.let(::confirmSource) },
             )
         }
     }
 
-    if (showLineSheet) {
-        LineSelectSheet(
-            onDismiss = { showLineSheet = false },
-            onConfirmed = {
-                showLineSheet = false
-                onConfirm("manwa")
-            },
-            onChooseProxyNode = onChooseProxyNode,
-        )
-    }
 }
 
 @Composable
@@ -503,7 +476,7 @@ private fun SourceTile(
             Text(
                 text = when {
                     entry.id == ComicSources.NICECAT -> "原生目录 · 官网阅读"
-                    entry.id == BAOZI_MANGA_SOURCE -> "官网阅读 · 直连"
+                    entry.id == BAOZI_MANGA_SOURCE -> "原生阅读 · 代理"
                     entry.webOnly -> "官网阅读"
                     entry.available -> "可用"
                     else -> "即将上线"

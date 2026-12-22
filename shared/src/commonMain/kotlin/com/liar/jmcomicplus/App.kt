@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,18 +19,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
 import com.liar.jmcomicplus.data.update.UpdateState
 import com.liar.jmcomicplus.di.AppContainer
 import com.liar.jmcomicplus.proxy.ProxyController
 import com.liar.jmcomicplus.ui.navigation.AppNavHost
+import com.liar.jmcomicplus.ui.navigation.PICA_WEB_SOURCE
+import com.liar.jmcomicplus.ui.navigation.contentSourceName
 import com.liar.jmcomicplus.ui.platform.SystemBarStyleEffect
 import com.liar.jmcomicplus.ui.platform.applyAppLocale
 import com.liar.jmcomicplus.ui.sourcepicker.ContentSourcePickerScreen
 import com.liar.jmcomicplus.ui.startup.StartupLineScreen
 import com.liar.jmcomicplus.ui.theme.JMComicPlusTheme
 import com.liar.jmcomicplus.ui.theme.resolveDarkTheme
-import com.liar.jmcomicplus.ui.navigation.BAOZI_MANGA_SOURCE
 import com.liar.jmcomicplus.ui.wallpaper.AppWallpaperLayer
 import com.liar.jmcomicplus.ui.wallpaper.LocalAppWallpaper
 import com.liar.jmcomicplus.ui.wallpaper.LocalWallpaperScrim
@@ -54,7 +57,7 @@ fun App(
 
     val supportsProxy = ProxyController.state.value.supported
     LaunchedEffect(Unit) {
-        // Drop legacy mirrors before the source picker can perform any Manwa request.
+        // Keep legacy mirrors out of Manwa requests when that source opens.
         val official = ManwaApi.lines.first().baseUrl
         AppContainer.repository.updateSettings {
             it.copy(
@@ -75,17 +78,24 @@ fun App(
     JMComicPlusTheme(settings = settings, darkTheme = darkTheme) {
         CompositionLocalProvider(
             LocalDensity provides scaledDensity,
+            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
             LocalAppWallpaper provides settings.appWallpaper?.takeIf { supportsAppWallpaper && it.isLocalDocument() },
             LocalWallpaperScrim provides settings.wallpaperScrim,
         ) {
 
             SystemBarStyleEffect(isDark = darkTheme)
 
-            var stage by remember { mutableStateOf(if (supportsProxy) StartupStage.Node else StartupStage.Source) }
-            var startupProxyVerified by remember { mutableStateOf(!supportsProxy) }
+            var stage by remember { mutableStateOf<StartupStage>(StartupStage.Source) }
             fun enterSource(id: String) {
                 AppContainer.repository.updateSettings { it.copy(activeSource = id) }
                 stage = StartupStage.Home
+            }
+            fun selectSource(id: String) {
+                if (supportsProxy || id in sourcesRequiringBuiltInProxy) {
+                    stage = StartupStage.Node(id)
+                } else {
+                    enterSource(id)
+                }
             }
 
             Box(
@@ -94,25 +104,24 @@ fun App(
                     .background(MaterialTheme.colorScheme.background),
             ) {
                 if (stage != StartupStage.Home) AppWallpaperLayer(Modifier.matchParentSize())
-                when (stage) {
-                    StartupStage.Node -> StartupLineScreen(
-                        onEnter = { startupProxyVerified = true; stage = StartupStage.Source },
-                        onEnterBaozi = { enterSource(BAOZI_MANGA_SOURCE) },
+                when (val currentStage = stage) {
+                    is StartupStage.Node -> StartupLineScreen(
+                        sourceName = contentSourceName(currentStage.sourceId),
+                        onBack = { stage = StartupStage.Source },
+                        onVerified = {
+                            if (stage === currentStage) enterSource(currentStage.sourceId)
+                        },
                     )
                     StartupStage.Source -> ContentSourcePickerScreen(
-                        currentSourceId = settings.activeSource.ifBlank { "manwa" },
+                        currentSourceId = settings.activeSource.ifBlank { ComicSources.MANWA },
                         usage = settings.sourceUsageSeconds,
                         sourceOrder = settings.sourceOrder,
                         onSourceOrderChange = { order -> AppContainer.repository.updateSettings { it.copy(sourceOrder = order) } },
-                        onDismiss = if (supportsProxy) ({ stage = StartupStage.Node }) else null,
-                        onChooseProxyNode = if (supportsProxy) ({ stage = StartupStage.Node }) else null,
-                        onConfirm = { id ->
-                            if (startupProxyVerified || id == BAOZI_MANGA_SOURCE) enterSource(id)
-                            else stage = StartupStage.Node
-                        },
+                        onConfirm = ::selectSource,
                     )
                     StartupStage.Home -> AppNavHost(
                         onReturnToSourcePicker = { stage = StartupStage.Source },
+                        onSelectSource = ::selectSource,
                         modifier = Modifier.fillMaxSize(),
                         updateState = if (automaticUpdateAnnounced) UpdateState.Idle else updateState,
                         onAutomaticUpdateAnnounced = { automaticUpdateAnnounced = true },
@@ -123,4 +132,18 @@ fun App(
     }
 }
 
-private enum class StartupStage { Node, Source, Home }
+private sealed interface StartupStage {
+    data object Source : StartupStage
+    data class Node(val sourceId: String) : StartupStage
+    data object Home : StartupStage
+}
+
+// These sources' existing clients cannot operate without the built-in proxy.
+private val sourcesRequiringBuiltInProxy = setOf(
+    ComicSources.BAOZI,
+    ComicSources.MANGA18FX,
+    ComicSources.WNACG,
+    ComicSources.NICECAT,
+    ComicSources.NOYMANGA,
+    PICA_WEB_SOURCE,
+)

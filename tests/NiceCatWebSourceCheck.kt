@@ -13,8 +13,9 @@ fun main() {
         entry.available && !entry.webOnly && entry.domain == "web.nicecat.cc" && entry.group == "漫画内容"
     })
     check(contentSourceName(ComicSources.NICECAT) == "NiceCat")
-    check(contentSourceEntries.filter { isOfficialWebSource(it.id) }.map { it.id }.toSet() == setOf(PICA_WEB_SOURCE, BAOZI_MANGA_SOURCE))
-    for (id in listOf(PICA_WEB_SOURCE, BAOZI_MANGA_SOURCE, "mangaball", "hipmh", "unknown")) check(ComicSources.registered(id) == null)
+    check(contentSourceEntries.filter { isOfficialWebSource(it.id) }.map { it.id }.toSet() == setOf(PICA_WEB_SOURCE))
+    check(ComicSources.registered(BAOZI_MANGA_SOURCE)?.title == "包子漫画")
+    for (id in listOf(PICA_WEB_SOURCE, "mangaball", "hipmh", "unknown")) check(ComicSources.registered(id) == null)
     check(NiceCatSection.entries.map { it.url } == listOf(
         "https://web.nicecat.cc/",
         "https://web.nicecat.cc/comic/category/list/2",
@@ -109,12 +110,12 @@ fun main() {
     check(!niceCat.allowsExternalBrowser && !noyManga.allowsExternalBrowser)
     val baozi = OfficialWebSite.BaoziManga
     check(contentSourceEntries.single { it.id == BAOZI_MANGA_SOURCE }.let {
-        it.available && it.webOnly && it.name == "包子漫画" && it.domain == "www.baozimh.com"
+        it.available && !it.webOnly && it.name == "包子漫画" && it.domain == "www.baozimh.com"
     })
     check(baoziMangaPage.site == baozi && baoziMangaPage.url == "https://www.baozimh.com/")
-    check(baozi.directOnly && !baozi.proxyOnly && baozi.allowsExternalBrowser)
+    check(!baozi.directOnly && baozi.proxyOnly && !baozi.allowsExternalBrowser)
     for (proxyEnabled in listOf(false, true)) for (previouslyUsedProxy in listOf(false, true)) {
-        check(!baozi.requiresProxy(proxyEnabled, previouslyUsedProxy))
+        check(baozi.requiresProxy(proxyEnabled, previouslyUsedProxy))
         check(requested.site.requiresProxy(proxyEnabled, previouslyUsedProxy))
     }
     check(baozi.allows("https://cn.bzmgcn.com/comic/fixture") && baozi.allows("https://baozimh.com:443/"))
@@ -123,5 +124,5 @@ fun main() {
         "https://cn.bzmgcn.com:8443/", "https://bzmgcn.com/", "https://www.baozimh.com\\@bad.invalid/",
         requested.page.url,
     ).none(baozi::allows))
-    println("Web sources, HTTPS redirect restrictions, isolated profiles, Baozi direct and Pica proxy-only checks passed")
+    println("Web sources, HTTPS redirects, isolated profiles and native Baozi entry checks passed")
 }

@@ -1,0 +1,19 @@
+CREATE TABLE baozi_ref (
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id BETWEEN 1 AND 99999999),
+    kind INTEGER NOT NULL CHECK (kind IN (0, 1)),
+    ref TEXT NOT NULL,
+    entry_url TEXT CHECK ((kind = 0 AND entry_url IS NULL) OR (kind = 1 AND entry_url IS NOT NULL)),
+    UNIQUE (kind, ref)
+);
+
+putBaoziRef:
+INSERT OR IGNORE INTO baozi_ref(kind, ref, entry_url) VALUES (?, ?, ?);
+
+updateBaoziChapterEntry:
+UPDATE baozi_ref SET entry_url = ? WHERE kind = 1 AND id = ? AND entry_url IS NOT ?;
+
+findBaoziId:
+SELECT id FROM baozi_ref WHERE kind = ? AND ref = ?;
+
+findBaoziRef:
+SELECT ref, entry_url AS entryUrl FROM baozi_ref WHERE kind = ? AND id = ?;

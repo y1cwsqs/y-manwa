@@ -17,16 +17,24 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.Fetcher
+import coil3.fetch.SourceFetchResult
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
+import coil3.request.Options
 import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ComicSources
+import com.liar.jmcomicplus.data.network.baozi.BaoziApi
 import com.liar.jmcomicplus.data.network.nhentai.nhentaiGalleryId
 import com.liar.jmcomicplus.data.network.wnacg.WnacgApi
 import com.liar.jmcomicplus.data.network.wnacg.wnacgAlbumId
+import okio.Buffer
 
 @Composable
 fun ComicCover(
@@ -66,7 +74,8 @@ internal fun comicCoverModel(comic: JmComic, requestSize: IntSize? = null): Any 
     val isWnacg = wnacgAlbumId(comic.id.toLong()) != null
     val isNhentai = nhentaiGalleryId(comic.id.toLong()) != null
     val sourceKey = ComicSources.keyForComicId(comic.id)
-    val hasDedicatedFetcher = isNhentai || sourceKey == ComicSources.MANGA18FX || sourceKey == ComicSources.NICECAT || sourceKey == ComicSources.NOYMANGA
+    val hasDedicatedFetcher = isNhentai || sourceKey == ComicSources.MANGA18FX || sourceKey == ComicSources.NICECAT ||
+        sourceKey == ComicSources.NOYMANGA || sourceKey == ComicSources.BAOZI
     if (url.isBlank() || (!isWnacg && !hasDedicatedFetcher && requestSize == null)) return url
     val context = LocalPlatformContext.current
     return remember(url, requestSize, sourceKey, context) {
@@ -92,6 +101,11 @@ internal fun comicCoverModel(comic: JmComic, requestSize: IntSize? = null): Any 
                 memoryCacheKey("noymanga-cover:$url")
                 fetcherFactory(NoyMangaCoverFetcher, NoyMangaCoverRef::class)
             }
+            if (sourceKey == ComicSources.BAOZI) {
+                data(BaoziCoverRef(url))
+                memoryCacheKey("baozi-cover:$url")
+                fetcherFactory(BaoziCoverFetcher, BaoziCoverRef::class)
+            }
             if (isWnacg) httpHeaders(
                 NetworkHeaders.Builder()
                     .set("Referer", WnacgApi.imageReferer)
@@ -99,6 +113,18 @@ internal fun comicCoverModel(comic: JmComic, requestSize: IntSize? = null): Any 
                     .build(),
             )
         }.build()
+    }
+}
+
+private data class BaoziCoverRef(val url: String)
+
+private object BaoziCoverFetcher : Fetcher.Factory<BaoziCoverRef> {
+    override fun create(data: BaoziCoverRef, options: Options, imageLoader: ImageLoader): Fetcher = Fetcher {
+        SourceFetchResult(
+            ImageSource(Buffer().write(BaoziApi.imageBytes(data.url)), options.fileSystem),
+            null,
+            DataSource.NETWORK,
+        )
     }
 }
 

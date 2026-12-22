@@ -7,9 +7,9 @@ import com.liar.jmcomicplus.ui.nicecat.NICECAT_HOST
 import com.liar.jmcomicplus.ui.nicecat.NOYMANGA_HOST
 import com.liar.jmcomicplus.ui.nicecat.PICA_WEB_HOST
 
-/** Web-only sources have no entry in the native content registry. */
+/** This source uses an official web page instead of the native content registry. */
 internal const val PICA_WEB_SOURCE = "picaweb"
-internal const val BAOZI_MANGA_SOURCE = "baozimh"
+internal const val BAOZI_MANGA_SOURCE = ComicSources.BAOZI
 
 /** 启动「选择内容」页的一个内容入口。 */
 data class ContentSourceEntry(
@@ -35,7 +35,7 @@ val contentSourceEntries = listOf(
     ContentSourceEntry(ComicSources.NHENTAI, "nhentai", "nhentai.net", available = true),
     ContentSourceEntry(ComicSources.NICECAT, "NiceCat", NICECAT_HOST, available = true),
     ContentSourceEntry(ComicSources.NOYMANGA, "NoyAcg", NOYMANGA_HOST, available = true),
-    ContentSourceEntry(BAOZI_MANGA_SOURCE, "包子漫画", BAOZI_MANGA_HOST, available = true, webOnly = true),
+    ContentSourceEntry(BAOZI_MANGA_SOURCE, "包子漫画", BAOZI_MANGA_HOST, available = true),
     ContentSourceEntry(PICA_WEB_SOURCE, "哔咔漫画", PICA_WEB_HOST, available = true, webOnly = true),
     // 以下两个仅有入口与 tab 定义，数据层未实现，标记为不可用（显示"即将上线"）。
     ContentSourceEntry("mangaball", "MangaBall", "mangaball.com", available = false),

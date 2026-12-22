@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ApiResult
 import com.liar.jmcomicplus.data.network.ComicSources
+import com.liar.jmcomicplus.data.network.baozi.BaoziApi
 import com.liar.jmcomicplus.data.network.httpClient
 import com.liar.jmcomicplus.data.network.manga18fx.Manga18fxApi
 import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
@@ -537,6 +538,7 @@ internal object ShelfCoverCache {
             ComicSources.MANGA18FX -> Manga18fxApi.imageBytes(url)
             ComicSources.NICECAT -> NiceCatApi.imageBytes(url)
             ComicSources.NOYMANGA -> NoyMangaApi.imageBytes(url)
+            ComicSources.BAOZI -> BaoziApi.imageBytes(url)
             else -> client.get(url).body()
         }
         if (dir != null && file != null) {

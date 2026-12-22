@@ -13,8 +13,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -30,21 +34,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.liar.jmcomicplus.generated.resources.Res
+import com.liar.jmcomicplus.generated.resources.common_back
 import com.liar.jmcomicplus.proxy.ProxyController
 import com.liar.jmcomicplus.proxy.ProxyDefaults
 import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
-/** First Android launch step: user choice, confirmed core selection, then a real HTTPS check. */
+/** Verify an explicit node selection before entering the previously selected source. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
+internal fun StartupLineScreen(sourceName: String, onBack: () -> Unit, onVerified: () -> Unit) {
     val proxy by ProxyController.state.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var chosen by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
@@ -52,6 +63,16 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
     var showSubscription by remember { mutableStateOf(false) }
     var subscription by remember { mutableStateOf("") }
     val defaultSubscription = proxy.subscriptionUrl.isBlank() || proxy.subscriptionUrl.trim() == ProxyDefaults.SUBSCRIPTION_URL
+    val canAddSubscription = defaultSubscription && !proxy.running && ProxyDefaults.SUBSCRIPTION_URL.isBlank()
+
+    BackHandler(enabled = !showSubscription, onBack = onBack)
+    LaunchedEffect(Unit) {
+        val current = ProxyController.state.value
+        if (current.supported && !current.enabled && !current.running && !current.busy && current.error.isBlank()) {
+            ProxyController.setEnabled(true)
+        }
+    }
+
     val orderedNodes = remember(proxy.nodes, proxy.delays) {
         startupNodes(proxy.nodes, proxy.delays)
     }
@@ -66,26 +87,39 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
         }
     }
     val recommended = orderedNodes.firstOrNull { (proxy.delays[it.name] ?: 0) > 0 }?.name
-    val ready = proxy.running && !proxy.busy && proxy.port in 1..65535
+    val ready = proxy.enabled && proxy.running && !proxy.busy && proxy.port in 1..65535
     val selected = chosen?.takeIf { name -> orderedNodes.any { it.name == name } }
 
     Column(
-        modifier = Modifier.fillMaxSize().background(wallpaperPageColor(MaterialTheme.colorScheme.background))
+        modifier = Modifier.fillMaxSize().background(wallpaperPageColor(colors.background))
             .safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("先选代理节点", style = MaterialTheme.typography.headlineSmall)
-        Text("使用代理的漫画源须先验证节点；包子漫画可以直接进入。",
-            style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.common_back))
+            }
+            Text("选择代理节点", style = MaterialTheme.typography.headlineSmall)
+        }
+        if (!proxy.supported) {
+            Text(
+                "$sourceName 需要内置代理，但当前版本或设备没有可用的代理内核。请返回选择其他漫画源。",
+                color = colors.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            return@Column
+        }
+        Text("验证节点连接后进入 $sourceName。", style = MaterialTheme.typography.bodyMedium)
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
-                    proxy.busy -> "正在加载订阅和启动代理…"
+                    proxy.busy -> "正在处理代理订阅或启动内核…"
                     ready && proxy.measuring -> "正在测速 · 可以先选节点"
                     ready -> "${orderedNodes.size} 个可选节点"
                     proxy.error.isNotBlank() -> "代理未连接"
-                    else -> "正在连接内置代理…"
+                    proxy.subscriptionUrl.isBlank() -> "代理未启动 · 可添加自己的 Clash 订阅"
+                    else -> "代理未连接"
                 },
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
@@ -93,7 +127,9 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
             if (ready) {
                 TextButton(enabled = !checking && !proxy.measuring, onClick = ProxyController::measureDelays) { Text("重新测速") }
             } else if (!proxy.busy) {
-                TextButton(enabled = !checking, onClick = { hint = ""; ProxyController.setEnabled(true) }) { Text("重试连接") }
+                TextButton(enabled = !checking, onClick = { hint = ""; ProxyController.setEnabled(true) }) {
+                    Text(if (proxy.enabled || proxy.error.isNotBlank()) "重试连接" else "启动代理")
+                }
             }
         }
 
@@ -103,7 +139,8 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
                 val delay = proxy.delays[node.name]
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = if (checked) colors.primaryContainer else colors.surfaceContainerLow,
+                    contentColor = if (checked) colors.onPrimaryContainer else colors.onSurface,
                     modifier = Modifier.fillMaxWidth().selectable(
                         selected = checked, enabled = ready && !checking, role = Role.RadioButton,
                         onClick = { chosen = node.name; hint = "" },
@@ -128,7 +165,7 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
                             },
                             modifier = Modifier.padding(start = 8.dp),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (delay != null && delay <= 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            color = if (delay != null && delay <= 0) colors.error else colors.primary,
                         )
                     }
                 }
@@ -136,13 +173,22 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
         }
 
         val error = hint.ifBlank { proxy.error }
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        if (error.isNotBlank()) Text(error, color = colors.error, style = MaterialTheme.typography.bodySmall)
         else if (ready && orderedNodes.isEmpty()) Text("当前订阅没有可显示的节点，请切换订阅。", style = MaterialTheme.typography.bodySmall)
-        else if (selected == null) Text("请选择一个节点。", style = MaterialTheme.typography.bodySmall)
+        else if (ready && selected == null) Text("请选择一个节点。", style = MaterialTheme.typography.bodySmall)
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (defaultSubscription) "默认订阅" else "自定义订阅", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            TextButton(enabled = !checking && !proxy.busy, onClick = { subscription = ""; showSubscription = true }) { Text("切换订阅") }
+            Text(
+                when {
+                    !defaultSubscription -> "自定义订阅"
+                    proxy.running || ProxyDefaults.SUBSCRIPTION_URL.isNotBlank() -> "默认订阅"
+                    else -> "未填写自定义订阅"
+                },
+                modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(enabled = !checking && !proxy.busy, onClick = { subscription = ""; showSubscription = true }) {
+                Text(if (canAddSubscription) "添加订阅" else "切换订阅")
+            }
             if (!defaultSubscription) {
                 TextButton(enabled = !checking && !proxy.busy, onClick = {
                     chosen = null; hint = ""; ProxyController.resetSubscription()
@@ -160,7 +206,7 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
                     if (!ProxyController.activateNode(name)) {
                         hint = "内核未能应用这个节点，请重试或换一个节点。"
                     } else if (verifyStartupProxy(name)) {
-                        onEnter()
+                        onVerified()
                     } else {
                         hint = "所选节点未通过 HTTPS 检测，请换一个低延迟节点再试。"
                     }
@@ -168,8 +214,7 @@ internal fun StartupLineScreen(onEnter: () -> Unit, onEnterBaozi: () -> Unit) {
                     checking = false
                 }
             }
-        }) { Text(if (checking) "正在应用节点并验证连接…" else "确认节点，选择漫画源") }
-        TextButton(onClick = onEnterBaozi, modifier = Modifier.fillMaxWidth()) { Text("直连进入包子漫画") }
+        }) { Text(if (checking) "正在应用节点并验证连接…" else "验证节点并进入") }
     }
 
     if (showSubscription) {

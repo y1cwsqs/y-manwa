@@ -54,20 +54,6 @@ internal fun NoyMangaHome(isTopmost: Boolean, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun BaoziMangaHome(isTopmost: Boolean, modifier: Modifier = Modifier) {
-    var requestVersion by rememberSaveable { mutableIntStateOf(0) }
-    Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = isTopmost, onClick = { requestVersion++ }) { Text("官网首页") }
-            Text("直连 · 不使用内置代理", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        HorizontalDivider()
-        OfficialWebContent(baoziMangaPage, requestVersion, isTopmost, Modifier.fillMaxWidth().weight(1f))
-    }
-}
-
-@Composable
 private fun OfficialWebHome(
     sections: List<OfficialWebPage>,
     isTopmost: Boolean,

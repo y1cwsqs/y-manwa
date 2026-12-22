@@ -119,6 +119,11 @@ internal val nhentaiTabs = listOf(
     ManwaTab(key = "english", label = "英文作品", sort = "recent", tag = "english"),
 )
 
+internal val baoziTabs = listOf(
+    ManwaTab(key = "popular", label = "全部漫画", sort = "", tag = "popular"),
+    ManwaTab(key = "latest", label = "最新上架", sort = "", tag = "latest"),
+)
+
 /** 嬉皮漫画顶部导航：映射 /v1/home 的首页分区。 */
 val hipmhTabs: List<ManwaTab> = listOf(
     ManwaTab(key = "home", label = "推荐", sort = "-1", tag = "home"),

@@ -1,5 +1,7 @@
 package com.liar.jmcomicplus.data.network
 
+import com.liar.jmcomicplus.data.network.baozi.BaoziApi
+import com.liar.jmcomicplus.data.network.baozi.isBaoziId
 import com.liar.jmcomicplus.data.network.manga18fx.Manga18fxApi
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
 import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
@@ -22,6 +24,7 @@ import com.liar.jmcomicplus.data.network.wnacg.wnacgAlbumId
  * - nhentai：**-200000001 ~ -299999999**，漫画和章节均保留官网画廊编号
  * - NiceCat：**-300000001 ~ -399999999**，本地持久映射到官网作品 ID
  * - NoyAcg：**-400000001 ~ -499999999**，保留站点漫画编号
+ * - 包子漫画：**-500000001 ~ -599999999**，本地持久映射作品和章节地址
  * - 其他源（MangaBall / 嬉皮）尚未实现，暂不注册
  */
 object ComicSources {
@@ -33,6 +36,7 @@ object ComicSources {
     const val NHENTAI = "nhentai"
     const val NICECAT = "nicecat"
     const val NOYMANGA = "noymanga"
+    const val BAOZI = "baozimh"
 
     private val MANGA18FX_COMIC_RANGE = -2_999_999..-2_000_000
     private val MANGA18FX_CHAPTER_RANGE = -2_999_999L..-2_000_000L
@@ -49,6 +53,7 @@ object ComicSources {
         NHENTAI -> NhentaiApi
         NICECAT -> NiceCatApi
         NOYMANGA -> NoyMangaApi
+        BAOZI -> BaoziApi
         else -> null
     }
 
@@ -59,6 +64,7 @@ object ComicSources {
         nhentaiGalleryId(comicId.toLong()) != null -> NHENTAI
         isNiceCatId(comicId.toLong()) -> NICECAT
         noyMangaBookId(comicId.toLong()) != null -> NOYMANGA
+        isBaoziId(comicId.toLong()) -> BAOZI
         comicId < 0 -> MANWA
         else -> JM
     }
@@ -78,6 +84,7 @@ object ComicSources {
         nhentaiGalleryId(chapterId) != null -> NhentaiApi
         isNiceCatId(chapterId) -> NiceCatApi
         noyMangaBookId(chapterId) != null -> NoyMangaApi
+        isBaoziId(chapterId) -> BaoziApi
         chapterId < 0 -> ManwaApi
         else -> JmSourceApi
     }

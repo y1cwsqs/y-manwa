@@ -25,7 +25,7 @@ internal enum class OfficialWebSite(
     PicaWeb("哔咔漫画", PICA_WEB_HOST, "picaweb-requested", proxyOnly = true),
     PicaLinked("哔咔漫画", PICA_LINKED_HOST, "picaweb-linked", proxyOnly = true),
     JmAccount("禁漫天堂", JM_WEB_HOST, "jm-registration", proxyOnly = true),
-    BaoziManga("包子漫画", BAOZI_MANGA_HOST, "baozi-manga", directOnly = true,
+    BaoziManga("包子漫画", BAOZI_MANGA_HOST, "baozi-manga", proxyOnly = true,
         redirectHosts = setOf("baozimh.com", "cn.bzmgcn.com"));
 
     private val authority = Regex("^https://(?:${(redirectHosts + host).joinToString("|") { Regex.escape(it) }})(?::443)?(?=[/?#]|$)")

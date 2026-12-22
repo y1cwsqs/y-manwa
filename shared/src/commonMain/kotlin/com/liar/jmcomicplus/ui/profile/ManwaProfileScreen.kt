@@ -35,7 +35,6 @@ import com.liar.jmcomicplus.ui.manwa.WnacgAccountEntry
 import com.liar.jmcomicplus.ui.widget.preferences.PreferenceItem
 import com.liar.jmcomicplus.ui.nicecat.NoyMangaAccountEntry
 import com.liar.jmcomicplus.ui.navigation.PICA_WEB_SOURCE
-import com.liar.jmcomicplus.ui.navigation.BAOZI_MANGA_SOURCE
 import com.liar.jmcomicplus.ui.navigation.contentSourceName
 import com.liar.jmcomicplus.ui.navigation.isOfficialWebSource
 
@@ -76,8 +75,8 @@ fun ManwaProfileScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ComicSources.NOYMANGA -> NoyMangaAccountEntry()
-            BAOZI_MANGA_SOURCE -> Text(
-                "包子漫画在首页直连官网。搜索和阅读由官网提供，不与 App 书架同步。",
+            ComicSources.BAOZI -> Text(
+                "App 通过内置代理访问包子漫画，收藏与阅读历史保存在本地书架。官网账号与本地书架独立。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

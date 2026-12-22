@@ -1,0 +1,7 @@
+CREATE TABLE baozi_ref (
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id BETWEEN 1 AND 99999999),
+    kind INTEGER NOT NULL CHECK (kind IN (0, 1)),
+    ref TEXT NOT NULL,
+    entry_url TEXT CHECK ((kind = 0 AND entry_url IS NULL) OR (kind = 1 AND entry_url IS NOT NULL)),
+    UNIQUE (kind, ref)
+);

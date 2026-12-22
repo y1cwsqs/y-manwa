@@ -102,7 +102,7 @@ def check_version(expected, history=False):
 
 
 def check_apk(apk, badging, version, code):
-    metadata = badging.read_text(encoding='utf-8')
+    metadata = badging.read_text(encoding='utf-8-sig')
     fields = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", metadata, re.M)
     if not fields or fields.groups() != ('com.liar.jmcomicplus.manwa', str(code), version):
         raise SystemExit('APK does not match the expected package and version')

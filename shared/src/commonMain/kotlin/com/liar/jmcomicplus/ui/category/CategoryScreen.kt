@@ -2,7 +2,6 @@ package com.liar.jmcomicplus.ui.category
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -64,6 +63,7 @@ import com.liar.jmcomicplus.generated.resources.nav_category
 import com.liar.jmcomicplus.ui.components.LoadingState
 import org.jetbrains.compose.resources.stringResource
 import com.liar.jmcomicplus.ui.widget.enhanced.EnhancedTopAppBar
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 
 import androidx.compose.foundation.gestures.Orientation
 import com.liar.jmcomicplus.ui.adaptive.mouseDragScroll
@@ -86,6 +86,8 @@ fun CategoryScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = wallpaperPageColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
             EnhancedTopAppBar(
                 title = { Text(stringResource(Res.string.nav_category)) },
@@ -237,7 +239,7 @@ private fun CategoryGrid(
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier = modifier) {
+    Box(modifier = modifier) {
         val gridState = rememberLazyGridState()
         val shouldLoadMore by remember {
             derivedStateOf {
@@ -253,7 +255,7 @@ private fun CategoryGrid(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = comicGridCells(maxWidth),
+        columns = comicGridCells(),
         modifier = Modifier
             .fillMaxSize()
             .mouseDragScroll(Orientation.Vertical, gridState),

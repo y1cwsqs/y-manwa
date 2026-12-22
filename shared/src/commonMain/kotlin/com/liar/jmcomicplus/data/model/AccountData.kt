@@ -8,6 +8,8 @@ data class WatchHistoryPage(
 data class FavoritePage(
     val comics: List<JmComic> = emptyList(),
     val total: Int = 0,
+    val reportedTotal: Int? = total,
+    val completeRows: Boolean = true,
 )
 
 data class CheckInRecord(

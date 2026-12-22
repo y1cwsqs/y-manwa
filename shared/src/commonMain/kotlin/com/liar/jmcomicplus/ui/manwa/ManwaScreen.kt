@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -38,11 +39,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ComicSourceApi
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
+import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
 import com.liar.jmcomicplus.di.AppContainer
 import com.liar.jmcomicplus.ui.components.ComicCard
 import com.liar.jmcomicplus.ui.components.EmptyState
 import com.liar.jmcomicplus.ui.components.ErrorState
 import com.liar.jmcomicplus.ui.components.LoadingState
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,19 +53,31 @@ fun ManwaScreen(
     onBack: () -> Unit,
     onComicClick: (JmComic) -> Unit,
     initialSearchOpen: Boolean = false,
+    initialQuery: String? = null,
+    onInitialQueryConsumed: () -> Unit = {},
     api: ComicSourceApi = ManwaApi,
+    tabs: List<ManwaTab> = allManwaTabs,
+    searchScope: String? = null,
     viewModel: ManwaViewModel = viewModel(key = "list-${api.title}") {
-        ManwaViewModel(api)
+        ManwaViewModel(api, tabs)
     },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
+    val isNhentai = api === NhentaiApi
 
-    LaunchedEffect(Unit) {
-        if (initialSearchOpen) viewModel.openSearch()
+    LaunchedEffect(initialSearchOpen, initialQuery) {
+        if (initialSearchOpen || initialQuery != null) viewModel.openSearch()
+        if (initialQuery != null) {
+            viewModel.onSearchTextChange(initialQuery)
+            viewModel.submitSearch()
+            onInitialQueryConsumed()
+        }
     }
 
     Scaffold(
+        containerColor = wallpaperPageColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
             TopAppBar(
                 title = {
@@ -70,7 +85,8 @@ fun ManwaScreen(
                         text = if (uiState.keyword.isBlank()) {
                             "${api.title}漫画"
                         } else {
-                            "${api.title} · ${uiState.keyword}"
+                            val queryLabel = if (isNhentai) nhentaiQueryLabel(uiState.keyword) else uiState.keyword
+                            "${api.title} · $queryLabel"
                         },
                     )
                 },
@@ -83,7 +99,7 @@ fun ManwaScreen(
                     IconButton(onClick = viewModel::toggleSearch) {
                         Icon(
                             imageVector = if (uiState.searchOpen) Icons.Filled.Close else Icons.Filled.Search,
-                            contentDescription = "搜索",
+                            contentDescription = if (uiState.searchOpen) "关闭搜索" else "搜索",
                         )
                     }
                 },
@@ -108,7 +124,11 @@ fun ManwaScreen(
                         onValueChange = viewModel::onSearchTextChange,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        placeholder = { Text("输入漫画名或作者") },
+                        placeholder = { Text(when {
+                            isNhentai -> "输入书名、标签或 #编号"
+                            searchScope != null -> "输入关键词"
+                            else -> "输入漫画名或作者"
+                        }) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
                     )
@@ -116,10 +136,14 @@ fun ManwaScreen(
                         Text("搜索")
                     }
                 }
+                searchScope?.let {
+                    Text(it, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             } else {
-                val selectedIndex = allManwaTabs.indexOfFirst { it.key == uiState.selectedKey }.coerceAtLeast(0)
+                val selectedIndex = tabs.indexOfFirst { it.key == uiState.selectedKey }.coerceAtLeast(0)
                 ManwaTabBar(
-                    labels = allManwaTabs.map { it.label },
+                    labels = tabs.map { it.label },
                     selectedIndex = selectedIndex,
                     onSelect = viewModel::selectTab,
                 )
@@ -160,7 +184,11 @@ fun ManwaScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 when {
-                                    uiState.isLoadingMore -> LoadingState()
+                                     uiState.isLoadingMore -> LoadingState()
+                                    uiState.errorMsg.isNotBlank() -> {
+                                        Text(uiState.errorMsg, color = MaterialTheme.colorScheme.error)
+                                        TextButton(onClick = viewModel::loadMore) { Text("重试加载更多") }
+                                    }
                                     uiState.hasMore -> TextButton(onClick = viewModel::loadMore) {
                                         Text("加载更多")
                                     }

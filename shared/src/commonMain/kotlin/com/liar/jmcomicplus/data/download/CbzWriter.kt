@@ -7,35 +7,37 @@ import okio.Path
 import okio.buffer
 import okio.use
 
-private const val TASK_SNAPSHOT_FILE = "task.json"
-
 object CbzWriter {
 
-    fun pack(sourceDir: Path, targetArchive: Path) {
+    internal fun pack(sourceDir: Path, targetArchive: Path, pages: List<String>, info: OfflinePageInfo) {
         val fileSystem = FileSystem.SYSTEM
-        if (fileSystem.exists(targetArchive)) {
-            fileSystem.delete(targetArchive)
-        }
-        fileSystem.createDirectories(targetArchive.parent!!)
-        val imageFiles = fileSystem.list(sourceDir)
-            .filter { it.name != TASK_SNAPSHOT_FILE }
-            .sortedBy { it.name }
-        val sink = fileSystem.sink(targetArchive).buffer()
+        require(pages.isNotEmpty() && pages.size == info.pageCount && pages.distinct().size == pages.size)
+        val parent = targetArchive.parent!!
+        fileSystem.createDirectories(parent)
+        val staging = parent / ".${targetArchive.name}.new"
         try {
-            val zip = ZipOutputStream(sink)
-            try {
-                imageFiles.forEach { file ->
-                    val bytes = fileSystem.source(file).buffer().use { it.readByteArray() }
-                    zip.putNextEntry(ZipEntry(file.name))
-                    zip.write(bytes)
+            fileSystem.sink(staging).buffer().use { sink ->
+                val zip = ZipOutputStream(sink)
+                try {
+                    for (name in pages) {
+                        val bytes = fileSystem.source(sourceDir / offlinePartName(name)).buffer().use { it.readByteArray() }
+                        check(bytes.isNotEmpty()) { "下载图片不完整，请重试" }
+                        zip.putNextEntry(ZipEntry(name))
+                        zip.write(bytes)
+                        zip.closeEntry()
+                    }
+                    zip.putNextEntry(ZipEntry(OFFLINE_INFO_ENTRY))
+                    zip.write(info.toArchiveBytes())
                     zip.closeEntry()
+                    zip.finish()
+                } finally {
+                    zip.close()
                 }
-                zip.finish()
-            } finally {
-                zip.close()
             }
+            // The old archive stays readable until the replacement is completely written.
+            fileSystem.atomicMove(staging, targetArchive)
         } finally {
-            sink.close()
+            runCatching { fileSystem.delete(staging, mustExist = false) }
         }
     }
 }

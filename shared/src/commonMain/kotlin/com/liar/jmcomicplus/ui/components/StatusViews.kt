@@ -1,5 +1,6 @@
 package com.liar.jmcomicplus.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,7 +31,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.liar.jmcomicplus.generated.resources.Res
 import com.liar.jmcomicplus.generated.resources.common_retry
+import com.liar.jmcomicplus.generated.resources.loading_f0
+import com.liar.jmcomicplus.generated.resources.loading_f1
+import com.liar.jmcomicplus.generated.resources.loading_f2
+import com.liar.jmcomicplus.generated.resources.loading_f3
+import com.liar.jmcomicplus.generated.resources.loading_f4
+import com.liar.jmcomicplus.generated.resources.loading_f5
+import com.liar.jmcomicplus.generated.resources.loading_f6
+import com.liar.jmcomicplus.generated.resources.loading_f7
 import com.liar.jmcomicplus.generated.resources.status_load_failed
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -47,8 +63,38 @@ fun LoadingState(modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        ContainedLoading()
+        BrandLoadingAnimation()
     }
+}
+
+/** 品牌加载动画：8 帧透明 PNG 逐帧播放（约 110ms/帧，无限循环）。 */
+@Composable
+fun BrandLoadingAnimation(
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 120.dp,
+) {
+    val frames = listOf(
+        Res.drawable.loading_f0,
+        Res.drawable.loading_f1,
+        Res.drawable.loading_f2,
+        Res.drawable.loading_f3,
+        Res.drawable.loading_f4,
+        Res.drawable.loading_f5,
+        Res.drawable.loading_f6,
+        Res.drawable.loading_f7,
+    )
+    var index by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(110L)
+            index = (index + 1) % frames.size
+        }
+    }
+    Image(
+        painter = painterResource(frames[index]),
+        contentDescription = null,
+        modifier = modifier.size(size),
+    )
 }
 
 @Composable

@@ -4,15 +4,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.liar.jmcomicplus.data.download.DownloadedLibrary
+import com.liar.jmcomicplus.data.download.LocalChapterSource
+import com.liar.jmcomicplus.data.download.PageDecodeOptions
 import com.liar.jmcomicplus.data.model.ComicChapter
 import com.liar.jmcomicplus.data.model.ReadMode
 import com.liar.jmcomicplus.data.model.ReaderTheme
 import com.liar.jmcomicplus.data.network.ApiResult
 import com.liar.jmcomicplus.data.network.ChapterImages
-import com.liar.jmcomicplus.data.network.ImageScramble
 import com.liar.jmcomicplus.data.network.ComicSources
-import com.liar.jmcomicplus.data.network.manwa.ManwaApi
 import com.liar.jmcomicplus.data.repository.ComicRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,36 +21,27 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface ChapterPageSource {
 
     val pageCount: Int
 
-    val scrambleId: Int
-
-    val photoId: Int
-
-    val needsUnscramble: Boolean
-
     data class Network(
         val images: ChapterImages,
+        val decode: PageDecodeOptions? = null,
     ) : ChapterPageSource {
         override val pageCount: Int = images.urls.size
-        override val scrambleId: Int = images.scrambleId
-        override val photoId: Int = ImageScramble.photoId(images.urls.firstOrNull().orEmpty()) ?: 0
-        override val needsUnscramble: Boolean = photoId > scrambleId
     }
 
     data class LocalArchive(
-        val library: DownloadedLibrary,
-        val comicId: Int,
+        val archive: LocalChapterSource,
         val chapterId: Long,
-        val pageNames: List<String>,
+        val decode: PageDecodeOptions,
+        val sourceNames: List<String>,
     ) : ChapterPageSource {
-        override val pageCount: Int = pageNames.size
-        override val scrambleId: Int = ImageScramble.SCRAMBLE_220980
-        override val photoId: Int = chapterId.toInt()
-        override val needsUnscramble: Boolean = photoId > scrambleId
+        val pageNames: List<String> get() = archive.pageNames
+        override val pageCount: Int get() = pageNames.size
     }
 }
 
@@ -69,6 +61,7 @@ data class ReaderUiState(
     val resumePageIndex: Int? = null,
 
     val readMode: ReadMode = ReadMode.Webtoon,
+    val chapterCatalogDescending: Boolean = false,
     val showPageNumber: Boolean = false,
     val readerTheme: ReaderTheme = ReaderTheme.Auto,
     val doubleTapZoom: Boolean = true,
@@ -115,6 +108,7 @@ class ReaderViewModel(
     ) { settings, state ->
         state.copy(
             readMode = settings.readMode,
+            chapterCatalogDescending = settings.chapterCatalogDescending,
             showPageNumber = settings.showPageNumber,
             readerTheme = settings.readerTheme,
             doubleTapZoom = settings.doubleTapZoom,
@@ -199,43 +193,26 @@ class ReaderViewModel(
         val state = _uiState.value
         val source = (state.sources[chapterId] as? ChapterSourceState.Ready)?.source
             ?: return ApiResult.Error("章节未加载")
-        val effectivePhotoId = source.photoId.takeIf { it > 0 } ?: chapterId.toInt()
         val key = pageKey(source, index) ?: return ApiResult.Error("页面不存在")
         pageCache[key]?.let { return ApiResult.Success(it) }
-        if (chapterId < 0) {
-            val urls = (source as? ChapterPageSource.Network)?.images?.urls.orEmpty()
-            val url = urls.getOrNull(index) ?: return ApiResult.Error("页面不存在")
-            val result = ComicSources.forChapterId(chapterId).loadImage(url)
-            if (result is ApiResult.Success) cachePage(key, result.data)
-            return result
-        }
+
         val result = when (source) {
             is ChapterPageSource.LocalArchive -> {
-                val bytes = source.library
-                    .localChapter(source.comicId, source.chapterId)
-                    ?.readPage(index)
-                if (bytes == null) {
-                    ApiResult.Error("本地章节读取失败")
-                } else {
-                    val fileName = source.pageNames.getOrNull(index).orEmpty()
-                    repository.decodeChapterBytes(
-                        bytes,
-                        effectivePhotoId,
-                        source.scrambleId,
-                        fileName,
-                        source.needsUnscramble,
-                    )
-                }
+                val bytes = withContext(Dispatchers.Default) { runCatching { source.archive.readPage(index) }.getOrNull() }
+                    ?: return ApiResult.Error("本地章节读取失败，请重新下载这话")
+                repository.decodeChapterBytes(
+                    bytes, source.decode.photoId, source.decode.scrambleId,
+                    source.sourceNames[index], source.decode.needsUnscramble,
+                )
             }
             is ChapterPageSource.Network -> {
                 val url = source.images.urls.getOrNull(index)
                     ?: return ApiResult.Error("页面不存在")
-                repository.decodeChapterImage(
-                    url,
-                    effectivePhotoId,
-                    source.scrambleId,
-                    source.needsUnscramble,
-                )
+                if (chapterId < 0) ComicSources.forChapterId(chapterId).loadImage(url)
+                else {
+                    val decode = source.decode ?: return ApiResult.Error("缺少章节图片信息")
+                    repository.decodeChapterImage(url, decode.photoId, decode.scrambleId, decode.needsUnscramble)
+                }
             }
         }
         return when (result) {
@@ -253,6 +230,37 @@ class ReaderViewModel(
 
     private fun loadChapters() {
         viewModelScope.launch {
+            val downloadedComic = downloadedLibrary.scan()
+                .firstOrNull { it.comicId == comicId.toInt() && it.chapters.isNotEmpty() }
+            if (downloadedComic != null) {
+                val savedTitles = downloadedLibrary.chapterIndex(comicId.toInt())
+                val downloadedById = downloadedComic.chapters.associateBy { it.chapterId }
+                val chapters = savedTitles.entries.mapIndexedNotNull { index, (chapterId, title) ->
+                    if (chapterId in downloadedById) ComicChapter(chapterId, title, sort = index) else null
+                }.toMutableList()
+                downloadedComic.chapters.forEach { chapter ->
+                    if (chapters.none { it.id == chapter.chapterId }) {
+                        chapters += ComicChapter(chapter.chapterId, "章节 ${chapters.size + 1}")
+                    }
+                }
+                repository.recordLocalWatchHistory(
+                    com.liar.jmcomicplus.data.model.JmComic(
+                        id = downloadedComic.comicId,
+                        name = downloadedComic.name,
+                        chapters = chapters,
+                    ),
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        chapters = chapters,
+                        currentIndex = chapters.indexOfFirst { it.id == entryChapterId }
+                            .takeIf { it >= 0 } ?: 0,
+                    )
+                }
+                ensureAdjacent(-1)
+                ensureAdjacent(1)
+                return@launch
+            }
             if (comicId < 0) {
                 val source = ComicSources.forComicId(comicId.toInt())
                 when (val result = source.loadDetail(comicId.toInt())) {
@@ -297,9 +305,21 @@ class ReaderViewModel(
             )
         }
         viewModelScope.launch {
-            val local = downloadedLibrary.localChapter(comicId.toInt(), targetId)
+            val localSource = withContext(Dispatchers.Default) {
+                downloadedLibrary.localChapter(comicId.toInt(), targetId)?.let { archive ->
+                    val info = archive.pageInfo?.takeIf { it.chapterId == targetId }
+                    ChapterPageSource.LocalArchive(
+                        archive = archive,
+                        chapterId = targetId,
+                        decode = info?.decode ?: PageDecodeOptions.legacy(targetId),
+                        sourceNames = info?.sourceNames ?: archive.pageNames,
+                    )
+                }
+            }
             var loadError: String? = null
-            val source: ChapterPageSource? = if (targetId < 0) {
+            // 已下载的章节必须优先读本地 CBZ：原来负数分支（漫蛙/Manga18FX）先走网络，
+            // 导致"下载完成却打不开"（本地文件被完全忽略，网络慢或被墙就失败）。
+            val source: ChapterPageSource? = localSource ?: if (targetId < 0) {
                 when (val result = ComicSources.forChapterId(targetId).loadChapterImages(targetId)) {
                     is ApiResult.Success -> ChapterPageSource.Network(
                         ChapterImages(
@@ -313,16 +333,9 @@ class ReaderViewModel(
                         null
                     }
                 }
-            } else if (local != null && local.pageCount > 0) {
-                ChapterPageSource.LocalArchive(
-                    library = downloadedLibrary,
-                    comicId = comicId.toInt(),
-                    chapterId = targetId,
-                    pageNames = local.pageNames,
-                )
             } else {
                 when (val result = repository.loadChapterImages(targetId)) {
-                    is ApiResult.Success -> ChapterPageSource.Network(result.data)
+                    is ApiResult.Success -> ChapterPageSource.Network(result.data, PageDecodeOptions.online(targetId, result.data))
                     is ApiResult.Error -> {
                         loadError = result.message
                         null
@@ -373,6 +386,10 @@ class ReaderViewModel(
 
     fun setReadMode(mode: ReadMode) {
         repository.updateSettings { it.copy(readMode = mode) }
+    }
+
+    fun setChapterCatalogDescending(descending: Boolean) {
+        repository.updateSettings { it.copy(chapterCatalogDescending = descending) }
     }
 
     fun setShowPageNumber(enabled: Boolean) {

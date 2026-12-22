@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liar.jmcomicplus.data.model.AppLanguage
+import com.liar.jmcomicplus.data.model.MAX_DOWNLOAD_CHAPTERS
+import com.liar.jmcomicplus.data.model.MAX_DOWNLOAD_IMAGES_PER_CHAPTER
+import com.liar.jmcomicplus.data.model.NO_DOWNLOAD_SPEED_LIMIT
 import com.liar.jmcomicplus.data.model.NightMode
 import com.liar.jmcomicplus.data.model.ThemeDefaults
 import com.liar.jmcomicplus.generated.resources.Res
@@ -141,6 +144,8 @@ import com.liar.jmcomicplus.generated.resources.settings_proxy
 import com.liar.jmcomicplus.generated.resources.settings_reading
 import com.liar.jmcomicplus.generated.resources.settings_recommended
 import com.liar.jmcomicplus.generated.resources.settings_speed_limit
+import com.liar.jmcomicplus.generated.resources.settings_speed_unlimited
+import com.liar.jmcomicplus.generated.resources.settings_images_per_chapter
 import com.liar.jmcomicplus.generated.resources.settings_text
 import com.liar.jmcomicplus.generated.resources.settings_theme_color
 import com.liar.jmcomicplus.generated.resources.settings_theme_color_hint
@@ -182,9 +187,11 @@ private class GroupSpec(
 @Composable
 fun SettingsScreen(
     onCheckUpdate: () -> Unit = {},
+    onOpenWallpaper: (() -> Unit)? = null,
     viewModel: SettingsViewModel = viewModel { SettingsViewModel(AppContainer.repository) },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
 
     val visualState = rememberSettingsVisualState(
         drawContainerShadows = true,
@@ -194,9 +201,22 @@ fun SettingsScreen(
     val surfaceContainerLow = MaterialTheme.colorScheme.surfaceContainerLow
     val surface = MaterialTheme.colorScheme.surface
 
-    val groups = listOf(
+    val groups = buildList {
+        if (settings.activeSource == com.liar.jmcomicplus.data.network.ComicSources.JM) {
+            add(GroupSpec(Icons.Outlined.Settings, "禁漫账号", false) { color, resolver ->
+                PreferenceRowSwitch(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    title = stringResource(Res.string.settings_auto_check_in),
+                    subtitle = stringResource(Res.string.settings_auto_check_in_hint),
+                    startIcon = Icons.Outlined.Settings,
+                    shape = resolver(0, 1), containerColor = color,
+                    checked = uiState.autoCheckIn, onCheckedChange = viewModel::setAutoCheckIn,
+                )
+            })
+        }
+        addAll(listOf(
         GroupSpec(Icons.Outlined.Palette, stringResource(Res.string.settings_appearance), true) { color, resolver ->
-            AppearanceItems(color, resolver, uiState, viewModel)
+            AppearanceItems(color, resolver, uiState, viewModel, onOpenWallpaper)
         },
         GroupSpec(Icons.Outlined.DarkMode, stringResource(Res.string.settings_night_mode), false) { color, resolver ->
             NightModeItems(color, resolver, uiState, viewModel)
@@ -219,7 +239,8 @@ fun SettingsScreen(
         GroupSpec(Icons.Outlined.Translate, stringResource(Res.string.settings_text), false) { color, resolver ->
             TextItems(color, resolver, uiState, viewModel)
         },
-    )
+        ))
+    }
 
     CompositionLocalProvider(
         LocalSettingsState provides visualState,
@@ -309,15 +330,17 @@ private fun ColumnScope.AppearanceItems(
     shapeResolver: ShapeResolver,
     uiState: SettingsUiState,
     viewModel: SettingsViewModel,
+    onOpenWallpaper: (() -> Unit)?,
 ) {
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
+    val size = if (onOpenWallpaper == null) 3 else 4
 
     PreferenceRowSwitch(
         modifier = Modifier.padding(horizontal = 8.dp),
         title = stringResource(Res.string.settings_dynamic_color),
         subtitle = stringResource(Res.string.settings_dynamic_color_hint),
         startIcon = Icons.Outlined.InvertColors,
-        shape = shapeResolver(0, 3),
+        shape = shapeResolver(0, size),
         containerColor = containerColor,
         checked = uiState.dynamicColors,
         onCheckedChange = viewModel::setDynamicColors,
@@ -333,7 +356,7 @@ private fun ColumnScope.AppearanceItems(
         },
         enabled = !uiState.dynamicColors,
         startIcon = Icons.Outlined.Palette,
-        shape = shapeResolver(1, 3),
+        shape = shapeResolver(1, size),
         containerColor = containerColor,
         onClick = { showThemeSheet = true },
         endContent = {
@@ -358,10 +381,20 @@ private fun ColumnScope.AppearanceItems(
         title = stringResource(Res.string.settings_amoled),
         subtitle = stringResource(Res.string.settings_amoled_hint),
         startIcon = Icons.Outlined.Brightness2,
-        shape = shapeResolver(2, 3),
+        shape = shapeResolver(2, size),
         containerColor = containerColor,
         checked = uiState.amoledMode,
         onCheckedChange = viewModel::setAmoledMode,
+    )
+
+    if (onOpenWallpaper != null) PreferenceItem(
+        modifier = Modifier.padding(horizontal = 8.dp),
+        title = "应用壁纸",
+        subtitle = "使用本地图片或视频作为界面背景",
+        startIcon = Icons.Outlined.Palette,
+        shape = shapeResolver(3, size),
+        containerColor = containerColor,
+        onClick = onOpenWallpaper,
     )
 
     EnhancedModalBottomSheet(
@@ -606,7 +639,7 @@ private fun ColumnScope.DownloadItems(
             uiState.downloadPath
         },
         startIcon = Icons.Outlined.Folder,
-        shape = shapeResolver(0, 4),
+        shape = shapeResolver(0, 5),
         containerColor = containerColor,
         onClick = {
             scope.launch {
@@ -621,7 +654,7 @@ private fun ColumnScope.DownloadItems(
         title = stringResource(Res.string.settings_export_downloads),
         subtitle = stringResource(Res.string.settings_export_downloads_hint),
         startIcon = Icons.Outlined.DriveFileMove,
-        shape = shapeResolver(1, 4),
+        shape = shapeResolver(1, 5),
         containerColor = containerColor,
         onClick = {
             scope.launch {
@@ -642,11 +675,23 @@ private fun ColumnScope.DownloadItems(
         value = uiState.maxConcurrentDownloads.toFloat(),
         title = stringResource(Res.string.settings_concurrent_downloads),
         icon = Icons.Outlined.Collections,
-        valueRange = 1f..8f,
-        steps = 6,
-        shape = shapeResolver(2, 4),
+        valueRange = 1f..MAX_DOWNLOAD_CHAPTERS.toFloat(),
+        steps = MAX_DOWNLOAD_CHAPTERS - 2,
+        shape = shapeResolver(2, 5),
         containerColor = containerColor,
         onValueChange = { value -> viewModel.setMaxConcurrentDownloads(value.toInt()) },
+    )
+
+    PreferenceSlider(
+        modifier = Modifier.padding(horizontal = 8.dp),
+        value = uiState.imageConcurrency.toFloat(),
+        title = stringResource(Res.string.settings_images_per_chapter),
+        icon = Icons.Outlined.Collections,
+        valueRange = 1f..MAX_DOWNLOAD_IMAGES_PER_CHAPTER.toFloat(),
+        steps = MAX_DOWNLOAD_IMAGES_PER_CHAPTER - 2,
+        shape = shapeResolver(3, 5),
+        containerColor = containerColor,
+        onValueChange = { value -> viewModel.setImageConcurrency(value.toInt()) },
     )
 
     PreferenceSlider(
@@ -655,8 +700,11 @@ private fun ColumnScope.DownloadItems(
         title = stringResource(Res.string.settings_speed_limit),
         icon = Icons.Outlined.Speed,
         valueSuffix = " KB/s",
+        valueLabel = if (uiState.downloadSpeedLimit == NO_DOWNLOAD_SPEED_LIMIT) {
+            stringResource(Res.string.settings_speed_unlimited)
+        } else null,
         valueRange = 0f..4096f,
-        shape = shapeResolver(3, 4),
+        shape = shapeResolver(4, 5),
         containerColor = containerColor,
         onValueChange = { value -> viewModel.setDownloadSpeedLimit(value.toInt()) },
     )

@@ -38,6 +38,7 @@ class LoginViewModel(
     }
 
     fun login(onSuccess: () -> Unit) {
+        if (_uiState.value.isLoading) return
         val username = _uiState.value.username.trim()
         val password = _uiState.value.password
         if (username.isBlank() || password.isBlank()) {
@@ -48,12 +49,12 @@ class LoginViewModel(
             _uiState.update { it.copy(isLoading = true, error = null) }
             when (val result = repository.login(username, password)) {
                 is ApiResult.Success -> {
-                    _uiState.update { it.copy(isLoading = false) }
+                    _uiState.update { it.copy(isLoading = false, password = "") }
                     onSuccess()
                 }
                 is ApiResult.Error -> {
                     _uiState.update {
-                        it.copy(isLoading = false, error = LoginError.Server(result.message))
+                        it.copy(isLoading = false, password = "", error = LoginError.Server(result.message))
                     }
                 }
             }

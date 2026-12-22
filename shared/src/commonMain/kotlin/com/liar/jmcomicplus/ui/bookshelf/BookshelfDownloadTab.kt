@@ -1,6 +1,7 @@
 package com.liar.jmcomicplus.ui.bookshelf
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +20,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.liar.jmcomicplus.data.download.ChapterDownloadState
 import com.liar.jmcomicplus.data.download.DownloadTaskUi
 import com.liar.jmcomicplus.data.download.DownloadedComic
+import com.liar.jmcomicplus.data.model.JmComic
 
 /**
  * 书架「下载」页内容：正在下载 + 已下载。
@@ -45,6 +54,11 @@ fun DownloadTabContent(
     tasks: List<DownloadTaskUi>,
     downloaded: List<DownloadedComic>,
     modifier: Modifier = Modifier,
+    onComicClick: (JmComic, Long) -> Unit = { _, _ -> },
+    copyTitleLabel: String,
+    onCopyTitle: (String) -> Unit,
+    canRemoveDownloaded: Boolean,
+    onRemoveDownloaded: (DownloadedComic) -> Unit,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -56,7 +70,7 @@ fun DownloadTabContent(
             item { EmptyHint("暂无下载任务") }
         } else {
             items(tasks, key = { it.chapterId }) { task ->
-                DownloadTaskCard(task)
+                DownloadTaskCard(task, copyTitleLabel, onCopyTitle)
             }
         }
 
@@ -66,7 +80,18 @@ fun DownloadTabContent(
             item { EmptyHint("暂无已下载漫画") }
         } else {
             items(downloaded, key = { it.comicId }) { comic ->
-                DownloadedComicCard(comic)
+                DownloadedComicCard(
+                    comic = comic,
+                    copyTitleLabel = copyTitleLabel,
+                    onCopyTitle = onCopyTitle,
+                    canRemove = canRemoveDownloaded,
+                    onRemove = { onRemoveDownloaded(comic) },
+                    onClick = {
+                        comic.chapters.firstOrNull()?.let { chapter ->
+                            onComicClick(JmComic(id = comic.comicId, name = comic.name), chapter.chapterId)
+                        }
+                    },
+                )
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
@@ -112,7 +137,7 @@ private fun EmptyHint(text: String) {
 }
 
 @Composable
-private fun DownloadTaskCard(task: DownloadTaskUi) {
+private fun DownloadTaskCard(task: DownloadTaskUi, copyTitleLabel: String, onCopyTitle: (String) -> Unit) {
     val state = task.state
     val progress = task.progressFraction
     val isDone = state is ChapterDownloadState.Completed
@@ -144,6 +169,7 @@ private fun DownloadTaskCard(task: DownloadTaskUi) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = task.comicName,
+                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { onCopyTitle(task.comicName) }, onLongClickLabel = copyTitleLabel),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -199,46 +225,75 @@ private fun DownloadTaskCard(task: DownloadTaskUi) {
 }
 
 @Composable
-private fun DownloadedComicCard(comic: DownloadedComic) {
+private fun DownloadedComicCard(
+    comic: DownloadedComic,
+    copyTitleLabel: String,
+    onCopyTitle: (String) -> Unit,
+    canRemove: Boolean,
+    onRemove: () -> Unit,
+    onClick: () -> Unit,
+) {
     val totalBytes = comic.chapters.sumOf { it.sizeBytes }
+    var showActions by remember { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
+        Box {
+            Row(
                 modifier = Modifier
-                    .size(44.dp)
-                    .background(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        RoundedCornerShape(10.dp),
-                    ),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = { showActions = true },
+                        onLongClickLabel = "打开下载操作菜单",
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Download,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            RoundedCornerShape(10.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = comic.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${comic.chapters.size} 个章节 · ${formatSize(totalBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = comic.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                DropdownMenuItem(
+                    text = { Text(copyTitleLabel) },
+                    onClick = { showActions = false; onCopyTitle(comic.name) },
                 )
-                Text(
-                    text = "${comic.chapters.size} 个章节 · ${formatSize(totalBytes)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                DropdownMenuItem(
+                    enabled = canRemove,
+                    text = { Text("删除已下载章节") },
+                    leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                    onClick = { showActions = false; onRemove() },
                 )
             }
         }

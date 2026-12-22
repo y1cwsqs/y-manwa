@@ -3,6 +3,7 @@ package com.liar.jmcomicplus.ui.bookshelf
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -69,7 +70,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liar.jmcomicplus.data.model.JmComic
+import com.liar.jmcomicplus.data.network.ApiResult
+import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.network.httpClient
+import com.liar.jmcomicplus.data.network.manga18fx.Manga18fxApi
+import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
+import com.liar.jmcomicplus.data.network.nicecat.NiceCatApi
+import com.liar.jmcomicplus.data.network.noymanga.NoyMangaApi
 import com.liar.jmcomicplus.generated.resources.Res
 import com.liar.jmcomicplus.generated.resources.bookshelf_has_update
 import com.liar.jmcomicplus.generated.resources.comic_unknown_author
@@ -192,6 +199,8 @@ fun ArchiveShelf(
     hasUpdateIds: Set<Int>,
     onComicClick: (JmComic, androidx.compose.ui.geometry.Rect?) -> Unit,
     onLongPress: (JmComic) -> Unit,
+    copyTitleLabel: String,
+    onCopyTitle: (String) -> Unit,
     modifier: Modifier = Modifier,
     stateKey: String = "default",
 ) {
@@ -490,6 +499,8 @@ fun ArchiveShelf(
                 index = active,
                 total = comics.size,
                 onOpen = { onComicClick(comics[active], null) },
+                copyTitleLabel = copyTitleLabel,
+                onCopyTitle = if (editMode) null else { { onCopyTitle(comics[active].name) } },
                 onPrevious = { animateToLane(focus.roundToInt() - 1f) },
                 onNext = { animateToLane(focus.roundToInt() + 1f) },
             )
@@ -521,7 +532,13 @@ internal object ShelfCoverCache {
             runCatching { fileSystem.delete(file) }
         }
 
-        val bytes: ByteArray = client.get(url).body()
+        val bytes: ByteArray = when (ComicSources.keyForComicId(id)) {
+            ComicSources.NHENTAI -> (NhentaiApi.loadImageBytes(url) as? ApiResult.Success)?.data ?: return@withContext null
+            ComicSources.MANGA18FX -> Manga18fxApi.imageBytes(url)
+            ComicSources.NICECAT -> NiceCatApi.imageBytes(url)
+            ComicSources.NOYMANGA -> NoyMangaApi.imageBytes(url)
+            else -> client.get(url).body()
+        }
         if (dir != null && file != null) {
             runCatching {
                 fileSystem.createDirectories(dir)
@@ -571,6 +588,8 @@ private fun ShelfCaption(
     index: Int,
     total: Int,
     onOpen: () -> Unit,
+    copyTitleLabel: String,
+    onCopyTitle: (() -> Unit)?,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
@@ -586,6 +605,7 @@ private fun ShelfCaption(
         ) {
             Text(
                 text = comic.name,
+                modifier = Modifier.combinedClickable(onClick = onOpen, onLongClick = onCopyTitle, onLongClickLabel = copyTitleLabel),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
@@ -1009,7 +1029,7 @@ private fun DrawScope.drawCoverCard(
             ),
         )
         val initial = textMeasurer.measure(
-            "JM",
+            if (comic.id > 0) "JM" else ComicSources.forComicId(comic.id).title,
             TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Medium, color = Color(0xFF8A8A8A)),
         )
         drawText(
@@ -1019,7 +1039,7 @@ private fun DrawScope.drawCoverCard(
     }
 
     val fileCode = textMeasurer.measure(
-        "JM-${comic.id.toString().padStart(5, '0')}",
+        ComicSources.displayReference(comic.id),
         codeStyle,
     )
     drawText(
@@ -1093,4 +1113,3 @@ private fun spineRuns(title: String): List<String> {
     flush()
     return runs
 }
-

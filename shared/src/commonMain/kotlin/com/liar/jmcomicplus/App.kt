@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -18,15 +19,21 @@ import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
+import com.liar.jmcomicplus.data.update.UpdateState
 import com.liar.jmcomicplus.di.AppContainer
 import com.liar.jmcomicplus.proxy.ProxyController
 import com.liar.jmcomicplus.ui.navigation.AppNavHost
 import com.liar.jmcomicplus.ui.platform.SystemBarStyleEffect
 import com.liar.jmcomicplus.ui.platform.applyAppLocale
 import com.liar.jmcomicplus.ui.sourcepicker.ContentSourcePickerScreen
+import com.liar.jmcomicplus.ui.startup.StartupLineScreen
 import com.liar.jmcomicplus.ui.theme.JMComicPlusTheme
 import com.liar.jmcomicplus.ui.theme.resolveDarkTheme
-import kotlinx.coroutines.launch
+import com.liar.jmcomicplus.ui.navigation.BAOZI_MANGA_SOURCE
+import com.liar.jmcomicplus.ui.wallpaper.AppWallpaperLayer
+import com.liar.jmcomicplus.ui.wallpaper.LocalAppWallpaper
+import com.liar.jmcomicplus.ui.wallpaper.LocalWallpaperScrim
+import com.liar.jmcomicplus.ui.wallpaper.supportsAppWallpaper
 
 @Composable
 fun App(
@@ -37,6 +44,7 @@ fun App(
 ) {
     val settings by appViewModel.settings.collectAsStateWithLifecycle()
     val updateState = appViewModel.updateState.collectAsStateWithLifecycle().value
+    var automaticUpdateAnnounced by rememberSaveable { mutableStateOf(false) }
     val darkTheme = settings.resolveDarkTheme(isSystemInDarkTheme())
     val density = LocalDensity.current
 
@@ -44,59 +52,19 @@ fun App(
         applyAppLocale(settings.language.languageTag)
     }
 
-    // 静默初始化：默认走可用线路 + 内置代理，全程不弹出线路选择页。
+    val supportsProxy = ProxyController.state.value.supported
     LaunchedEffect(Unit) {
-        val current = AppContainer.repository.settings.value.manwaHost
-        val autoSelect = AppContainer.repository.settings.value.manwaAutoSelect
-        // 未设置时用首条可用线路占位（manwa.me 已不可直连，避免首屏空等超时）
-        val host = current.ifBlank { ManwaApi.lines.first().baseUrl }
+        // Drop legacy mirrors before the source picker can perform any Manwa request.
+        val official = ManwaApi.lines.first().baseUrl
         AppContainer.repository.updateSettings {
             it.copy(
-                manwaHost = host,
-                manwaUseProxy = true,
-                proxyEnabled = true,
+                manwaHost = official,
+                manwaUseProxy = supportsProxy,
+                proxyEnabled = it.proxyEnabled && supportsProxy,
             )
         }
-        ManwaApi.configure(host, true)
-        ProxyController.ensureStarted()
-
-        // 后台静默测速：自动优选开→取最低延迟；关→从可达线路里随机挑一条。
-        launch {
-            val delays = ManwaApi.measureAllLines()
-            val available = delays.filterValues { it > 0 }
-            if (available.isNotEmpty()) {
-                val pick = if (autoSelect) {
-                    available.minByOrNull { it.value }?.key
-                } else {
-                    available.keys.random()
-                }
-                if (pick != null) {
-                    AppContainer.repository.updateSettings { it.copy(manwaHost = pick) }
-                    ManwaApi.configure(pick, true)
-                }
-            }
-        }
-    }
-
-    // 静默选节点：代理节点列表就绪后，从香港节点中随机挑一个（无香港节点则全量随机）。
-    val proxyState by ProxyController.state.collectAsStateWithLifecycle()
-    var nodePicked by remember { mutableStateOf(false) }
-    LaunchedEffect(proxyState.nodes) {
-        if (!nodePicked && proxyState.nodes.isNotEmpty()) {
-            nodePicked = true
-            // 只从真实节点中随机，排除「自动选择/故障转移」这类策略组。
-            val realNodes = proxyState.nodes.filter { !it.isGroup }
-            val pool = realNodes
-                .filter { it.name.contains("香港") }
-                .ifEmpty { realNodes }
-            if (pool.isNotEmpty()) {
-                val pick = pool.random()
-                ProxyController.selectNode(pick.name)
-                AppContainer.repository.updateSettings {
-                    it.copy(proxySelectedNode = pick.name, proxyDefaultApplied = true)
-                }
-            }
-        }
+        ManwaApi.configure(official, supportsProxy)
+        if (supportsProxy) ProxyController.ensureStarted()
     }
 
     val scaledDensity = Density(
@@ -105,33 +73,54 @@ fun App(
     )
 
     JMComicPlusTheme(settings = settings, darkTheme = darkTheme) {
-        CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        CompositionLocalProvider(
+            LocalDensity provides scaledDensity,
+            LocalAppWallpaper provides settings.appWallpaper?.takeIf { supportsAppWallpaper && it.isLocalDocument() },
+            LocalWallpaperScrim provides settings.wallpaperScrim,
+        ) {
 
             SystemBarStyleEffect(isDark = darkTheme)
 
-            // 启动流程：0=选择内容（点漫蛙弹线路层）→ 1=进入主页
-            var stage by remember { mutableStateOf(0) }
+            var stage by remember { mutableStateOf(if (supportsProxy) StartupStage.Node else StartupStage.Source) }
+            var startupProxyVerified by remember { mutableStateOf(!supportsProxy) }
+            fun enterSource(id: String) {
+                AppContainer.repository.updateSettings { it.copy(activeSource = id) }
+                stage = StartupStage.Home
+            }
 
             Box(
                 modifier = modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background),
             ) {
+                if (stage != StartupStage.Home) AppWallpaperLayer(Modifier.matchParentSize())
                 when (stage) {
-                    0 -> ContentSourcePickerScreen(
+                    StartupStage.Node -> StartupLineScreen(
+                        onEnter = { startupProxyVerified = true; stage = StartupStage.Source },
+                        onEnterBaozi = { enterSource(BAOZI_MANGA_SOURCE) },
+                    )
+                    StartupStage.Source -> ContentSourcePickerScreen(
                         currentSourceId = settings.activeSource.ifBlank { "manwa" },
+                        usage = settings.sourceUsageSeconds,
+                        sourceOrder = settings.sourceOrder,
+                        onSourceOrderChange = { order -> AppContainer.repository.updateSettings { it.copy(sourceOrder = order) } },
+                        onDismiss = if (supportsProxy) ({ stage = StartupStage.Node }) else null,
+                        onChooseProxyNode = if (supportsProxy) ({ stage = StartupStage.Node }) else null,
                         onConfirm = { id ->
-                            // 记住用户选的源，主页与详情/阅读器据此分发。
-                            AppContainer.repository.updateSettings { it.copy(activeSource = id) }
-                            stage = 1
+                            if (startupProxyVerified || id == BAOZI_MANGA_SOURCE) enterSource(id)
+                            else stage = StartupStage.Node
                         },
                     )
-                    else -> AppNavHost(
+                    StartupStage.Home -> AppNavHost(
+                        onReturnToSourcePicker = { stage = StartupStage.Source },
                         modifier = Modifier.fillMaxSize(),
-                        updateState = updateState,
+                        updateState = if (automaticUpdateAnnounced) UpdateState.Idle else updateState,
+                        onAutomaticUpdateAnnounced = { automaticUpdateAnnounced = true },
                     )
                 }
             }
         }
     }
 }
+
+private enum class StartupStage { Node, Source, Home }

@@ -7,7 +7,7 @@ import com.liar.jmcomicplus.data.network.dto.DailyCheckDto
 import com.liar.jmcomicplus.data.network.dto.ComicDetailDto
 import com.liar.jmcomicplus.data.network.dto.ComicDetailTransform
 import com.liar.jmcomicplus.data.network.dto.ComicListDto
-import com.liar.jmcomicplus.data.network.dto.FavoriteListDto
+import com.liar.jmcomicplus.data.model.FavoritePage
 import com.liar.jmcomicplus.data.network.dto.HomeSectionDto
 import com.liar.jmcomicplus.data.network.dto.WatchHistoryListDto
 import com.liar.jmcomicplus.data.network.dto.LoginDto
@@ -16,7 +16,11 @@ import com.liar.jmcomicplus.data.network.dto.WeekComicListDto
 import com.liar.jmcomicplus.data.network.dto.WeekDataDto
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
 
 class JmApiService(
     private val client: JmApiClient,
@@ -114,17 +118,28 @@ class JmApiService(
             )
         )
 
-    suspend fun getFavorites(page: Int, order: String = "time"): ApiResult<FavoriteListDto> =
-        decode(
-            client.request(
-                "favorite",
-                query = mapOf(
-                    "page" to page.toString(),
-                    "o" to order,
-                    "folder_id" to "0",
-                ),
-            )
-        )
+    internal suspend fun getFavorites(page: Int, imageHost: String, accountId: Int): ApiResult<FavoritePage> {
+        val envelope = client.request("favorite", query = jmFavoriteQuery(page))
+        if (!envelope.isSuccess) {
+            val message = envelope.errorMsg.orEmpty()
+            return ApiResult.Error(if (message.contains("登录") || message.contains("登入") || message.contains("登錄") ||
+                message.contains("login", ignoreCase = true)) "禁漫官网未确认登录，请重新登录后再同步"
+            else "禁漫没有返回收藏数据，请检查网络和代理线路后重试")
+        }
+        return parseJmFavoritePage(envelope.data, imageHost, accountId)
+    }
+
+    suspend fun getExplicitFavoriteStatus(id: Int): ApiResult<Boolean> {
+        val envelope = client.request("album", query = mapOf("id" to id.toString()))
+        if (!envelope.isSuccess) return ApiResult.Error(envelope.errorMsg ?: "无法确认 JM 收藏状态")
+        val data = envelope.data as? JsonObject ?: return ApiResult.Error("JM 收藏状态返回格式异常")
+        if ((data["id"] as? JsonPrimitive)?.intOrNull != id) return ApiResult.Error("JM 返回的漫画编号不一致")
+        return when ((data["is_favorite"] as? JsonPrimitive)?.content?.lowercase()) {
+            "true", "1" -> ApiResult.Success(true)
+            "false", "0" -> ApiResult.Success(false)
+            else -> ApiResult.Error("JM 未返回确切的收藏状态，本地记录已保留")
+        }
+    }
 
     suspend fun getWatchHistory(page: Int): ApiResult<WatchHistoryListDto> =
         decode(client.request("watch_list", query = mapOf("page" to page.toString())))

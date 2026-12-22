@@ -19,9 +19,11 @@ data class ProxyUiState(
     val subscriptionUrl: String = "",
     val port: Int = 0,
     val error: String = "",
+    // Changes exactly once when a test finishes, even on a timeout or unchanged results.
+    val completedDelayTests: Long = 0,
 )
 
 object ProxyDefaults {
-    const val SUBSCRIPTION_URL =
-        "https://dy11.baipiaoyes.com/ckt3kzjcmfcbx300/dztkbmehjv2pw869/b9f07f7926e83dcd1d015a84d4a17f23"
+    // Public builds must never ship a subscription URL. Use device-local configuration instead.
+    const val SUBSCRIPTION_URL = ""
 }

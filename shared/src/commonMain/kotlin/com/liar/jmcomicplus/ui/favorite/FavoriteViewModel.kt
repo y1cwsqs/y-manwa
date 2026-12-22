@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ApiResult
+import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.repository.ComicRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +32,7 @@ class FavoriteViewModel(private val repository: ComicRepository) : ViewModel() {
     private val _uiState = MutableStateFlow(
         FavoriteUiState(
             isLoggedIn = repository.settings.value.isLoggedIn,
-            comics = if (repository.settings.value.isLoggedIn) emptyList() else repository.loadLocalFavorites(),
+            comics = if (repository.settings.value.isLoggedIn) emptyList() else repository.loadLocalFavorites(ComicSources.JM),
         ),
     )
     val uiState: StateFlow<FavoriteUiState> = _uiState.asStateFlow()
@@ -44,7 +45,7 @@ class FavoriteViewModel(private val repository: ComicRepository) : ViewModel() {
                     loadJob?.cancel()
                     _uiState.value = FavoriteUiState(
                         isLoggedIn = false,
-                        comics = repository.loadLocalFavorites(),
+                        comics = repository.loadLocalFavorites(ComicSources.JM),
                     )
                 } else {
                     _uiState.update { it.copy(isLoggedIn = true) }
@@ -57,7 +58,7 @@ class FavoriteViewModel(private val repository: ComicRepository) : ViewModel() {
     fun load(reset: Boolean = true) {
         if (!repository.settings.value.isLoggedIn) {
             _uiState.update {
-                it.copy(isLoggedIn = false, isLoading = false, comics = repository.loadLocalFavorites())
+                it.copy(isLoggedIn = false, isLoading = false, comics = repository.loadLocalFavorites(ComicSources.JM))
             }
             return
         }

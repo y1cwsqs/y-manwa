@@ -17,7 +17,7 @@ sealed interface DownloadState {
 
     data class Downloading(val progress: Float?) : DownloadState
 
-    data class Failed(val httpStatus: Int? = null) : DownloadState
+    data class Failed(val error: ApkUpdateResult.Failed) : DownloadState
 }
 
 class UpdateViewModel(
@@ -32,8 +32,7 @@ class UpdateViewModel(
     val download: StateFlow<DownloadState> = _download.asStateFlow()
 
     init {
-
-        viewModelScope.launch { repository.checkForUpdate() }
+        retryCheck()
     }
 
     fun retryCheck() {
@@ -42,15 +41,14 @@ class UpdateViewModel(
 
     fun startDownload() {
         val release = (repository.state.value as? UpdateState.Available)?.release ?: return
-        if (_download.value !is DownloadState.Idle) return
+        if (!canDownloadAndInstall || !_download.compareAndSet(DownloadState.Idle, DownloadState.Downloading(null))) return
         viewModelScope.launch {
-            _download.value = DownloadState.Downloading(null)
-            val result = performApkUpdate(release.apkUrl) { progress ->
+            val result = performApkUpdate(release) { progress ->
                 _download.value = DownloadState.Downloading(progress)
             }
             _download.value = when (result) {
-                is ApkUpdateResult.Installed -> DownloadState.Idle
-                is ApkUpdateResult.Failed -> DownloadState.Failed(result.httpStatus)
+                ApkUpdateResult.InstallRequested -> DownloadState.Idle
+                is ApkUpdateResult.Failed -> DownloadState.Failed(result)
             }
         }
     }

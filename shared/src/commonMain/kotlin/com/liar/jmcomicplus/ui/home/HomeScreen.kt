@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -151,8 +150,7 @@ private fun HomeCategoryPage(
 
     val pullToRefreshState = rememberPullToRefreshState()
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val gridWidth = maxWidth
+    Box(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
@@ -168,7 +166,7 @@ private fun HomeCategoryPage(
             },
         ) {
             LazyVerticalGrid(
-                columns = comicGridCells(gridWidth),
+                columns = comicGridCells(),
                 state = gridState,
                 modifier = Modifier
                     .fillMaxSize()

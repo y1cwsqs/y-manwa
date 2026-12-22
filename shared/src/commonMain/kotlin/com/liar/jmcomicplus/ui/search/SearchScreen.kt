@@ -93,6 +93,7 @@ import com.liar.jmcomicplus.ui.components.LoadingState
 import androidx.compose.foundation.gestures.Orientation
 import com.liar.jmcomicplus.ui.adaptive.mouseDragScroll
 import com.liar.jmcomicplus.ui.adaptive.comicGridCells
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
@@ -124,6 +125,8 @@ fun SearchScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = wallpaperPageColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(Res.string.nav_search)) },
@@ -397,7 +400,7 @@ private fun SearchResults(
 
         LazyVerticalGrid(
             state = gridState,
-            columns = comicGridCells(maxWidth),
+            columns = comicGridCells(),
             modifier = Modifier
                 .fillMaxSize()
                 .mouseDragScroll(Orientation.Vertical, gridState),

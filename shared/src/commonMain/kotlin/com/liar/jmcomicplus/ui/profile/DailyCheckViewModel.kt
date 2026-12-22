@@ -3,7 +3,6 @@ package com.liar.jmcomicplus.ui.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.liar.jmcomicplus.data.model.DailyCheckInfo
-import com.liar.jmcomicplus.data.model.currentLocalDate
 import com.liar.jmcomicplus.data.network.ApiResult
 import com.liar.jmcomicplus.data.repository.ComicRepository
 import kotlinx.coroutines.Job
@@ -65,7 +64,6 @@ class DailyCheckViewModel(private val repository: ComicRepository) : ViewModel()
             _uiState.update { it.copy(isCheckingIn = true, actionMessage = "") }
             when (val result = repository.checkIn(info.dailyId)) {
                 is ApiResult.Success -> {
-                    repository.updateSettings { it.copy(lastCheckInDate = currentLocalDate()) }
                     _uiState.update { it.copy(isCheckingIn = false, actionMessage = result.data) }
                     load()
                 }

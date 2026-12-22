@@ -16,11 +16,11 @@ actual object ProxyController {
 
     actual fun selectNode(name: String) = Unit
 
+    internal actual suspend fun activateNode(name: String) = false
+
     actual fun measureDelays() = Unit
 
     actual fun refreshSubscription(url: String) = Unit
-
-    actual fun setSubscriptionUrl(url: String) = Unit
 
     actual fun resetSubscription() = Unit
 }

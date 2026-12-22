@@ -28,6 +28,16 @@ object ProxyRuntime {
         override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
     }
 
+    val requiredSelector: ProxySelector = object : ProxySelector() {
+        override fun select(uri: URI?): List<Proxy> {
+            val port = activePort
+            if (port !in 1..65535) throw IOException("内置代理未连接")
+            return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
+        }
+
+        override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
+    }
+
     private fun isLoopback(host: String): Boolean =
         host.equals("127.0.0.1", true) ||
             host.equals("localhost", true) ||

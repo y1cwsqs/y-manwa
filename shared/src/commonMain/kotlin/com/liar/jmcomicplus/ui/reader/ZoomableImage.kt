@@ -24,12 +24,14 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private const val MAX_SCALE = 5f
@@ -49,79 +51,82 @@ fun ZoomableImage(
 ) {
     val internalScale = remember { mutableFloatStateOf(1f) }
     val scaleState = zoomState ?: internalScale
-    val offsetXState = remember { mutableFloatStateOf(0f) }
-    val offsetYState = remember { mutableFloatStateOf(0f) }
+    var translation by remember { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var wheelAccum by remember { mutableFloatStateOf(0f) }
+    var zoomAnimation by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val doubleTapEnabled by rememberUpdatedState(doubleTapZoom)
     val tapCallback by rememberUpdatedState(onTap)
     val wheelCallback by rememberUpdatedState(onWheel)
 
-    fun clampOffset() {
-        val scale = scaleState.floatValue
-        if (scale <= 1.0001f) {
-            offsetXState.floatValue = 0f
-            offsetYState.floatValue = 0f
-            return
-        }
-        val w = containerSize.width
-        val h = containerSize.height
-        if (w <= 0 || h <= 0) return
+    fun setTransform(scale: Float, offset: Offset) {
+        val maxX = (scale - 1f) * containerSize.width / 2f
+        val maxY = (scale - 1f) * containerSize.height / 2f
+        translation = Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
+        scaleState.floatValue = scale
+    }
 
-        offsetXState.floatValue = offsetXState.floatValue.coerceIn(-(scale - 1f) * w / 2f, (scale - 1f) * w / 2f)
-        offsetYState.floatValue = offsetYState.floatValue.coerceIn(-(scale - 1f) * h / 2f, (scale - 1f) * h / 2f)
+    fun scaleAround(
+        focus: Offset,
+        startScale: Float,
+        startOffset: Offset,
+        nextScale: Float,
+        pan: Offset = Offset.Zero,
+    ) {
+        val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
+        val relativeFocus = focus - center
+        // Keep the content at the previous focus under the current focus (previous + pan).
+        setTransform(nextScale, relativeFocus + (startOffset - relativeFocus) * (nextScale / startScale) + pan)
     }
 
     Box(
         modifier = modifier
             .clipToBounds()
-            .onSizeChanged { containerSize = it }
-
-            .pointerInput(Unit) {
+            .onSizeChanged {
+                containerSize = it
+                setTransform(scaleState.floatValue, translation)
+            }
+            .pointerInput(scaleState) {
                 awaitEachGesture {
-
-                    awaitFirstDown(requireUnconsumed = false)
-                    while (true) {
-                        val event = awaitPointerEvent()
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var transforming = false
+                    var pendingPan = Offset.Zero
+                    do {
+                        // Claim pinch and zoomed drag before the child pager/list processes them.
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         val pressedCount = event.changes.count { it.pressed }
-                        val zoomChange = event.calculateZoom()
                         val panChange = event.calculatePan()
-                        val centroid = event.calculateCentroid(useCurrent = false)
-                        val zoomed = scaleState.floatValue > 1f
-
-                        if (pressedCount >= 2 || zoomed) {
-                            if (zoomChange != 1f || panChange != Offset.Zero) {
-                                val currentScale = scaleState.floatValue
-                                if (zoomChange != 1f) {
-                                    val newScale = (currentScale * zoomChange).coerceIn(1f, MAX_SCALE)
-                                    if (newScale != currentScale) {
-                                        val factor = newScale / currentScale
-                                        offsetXState.floatValue =
-                                            centroid.x - (centroid.x - offsetXState.floatValue) * factor
-                                        offsetYState.floatValue =
-                                            centroid.y - (centroid.y - offsetYState.floatValue) * factor
-                                        scaleState.floatValue = newScale
-                                    }
-                                } else {
-                                    offsetXState.floatValue += panChange.x
-                                    offsetYState.floatValue += panChange.y
-                                }
-                                clampOffset()
+                        if (!transforming) {
+                            if (pressedCount >= 2) {
+                                transforming = true
+                            } else if (pressedCount == 1 && scaleState.floatValue > 1f) {
+                                pendingPan += panChange
+                                transforming = pendingPan.getDistance() >= viewConfiguration.touchSlop
                             }
+                            if (transforming) zoomAnimation?.cancel()
                         }
-
-                        if (pressedCount >= 2 || zoomed) {
+                        if (transforming) {
+                            val currentScale = scaleState.floatValue
+                            val nextScale = (currentScale * event.calculateZoom()).coerceIn(1f, MAX_SCALE)
+                            if (nextScale != currentScale) {
+                                scaleAround(
+                                    focus = event.calculateCentroid(useCurrent = false),
+                                    startScale = currentScale,
+                                    startOffset = translation,
+                                    nextScale = nextScale,
+                                    pan = panChange,
+                                )
+                            } else if (panChange != Offset.Zero) {
+                                setTransform(currentScale, translation + panChange)
+                            }
                             event.changes.forEach { change -> change.consume() }
                         }
-
-                        if (event.changes.none { it.pressed }) break
-                    }
+                    } while (pressedCount > 0)
                 }
             }
 
-            .pointerInput(doubleTapZoom) {
+            .pointerInput(scaleState) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -132,15 +137,9 @@ fun ZoomableImage(
                         if (delta == 0f) continue
                         val currentScale = scaleState.floatValue
                         if (currentScale > 1f) {
+                            zoomAnimation?.cancel()
                             val nextScale = (currentScale * (1f - delta * 0.005f)).coerceIn(1f, MAX_SCALE)
-                            if (nextScale != currentScale) {
-                                val factor = nextScale / currentScale
-                                val pos = change.position
-                                scaleState.floatValue = nextScale
-                                offsetXState.floatValue = pos.x - (pos.x - offsetXState.floatValue) * factor
-                                offsetYState.floatValue = pos.y - (pos.y - offsetYState.floatValue) * factor
-                                clampOffset()
-                            }
+                            scaleAround(change.position, currentScale, translation, nextScale)
                             change.consume()
                         } else {
                             val callback = wheelCallback
@@ -156,53 +155,38 @@ fun ZoomableImage(
                     }
                 }
             }
-            .pointerInput(doubleTapZoom) {
+            .pointerInput(doubleTapZoom, scaleState, haptics) {
                 detectTapGestures(
                     onTap = { position -> tapCallback(position) },
-                    onDoubleTap = { pos ->
-                        if (doubleTapEnabled) {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            scope.launch {
-                                val currentScale = scaleState.floatValue
-                                if (currentScale > 1f) {
-
-                                    animate(
-                                        initialValue = currentScale,
-                                        targetValue = 1f,
-                                        animationSpec = tween(220),
-                                    ) { value, _ ->
-                                        scaleState.floatValue = value
-                                        offsetXState.floatValue = pos.x * (1f - value)
-                                        offsetYState.floatValue = pos.y * (1f - value)
-                                    }
-                                    offsetXState.floatValue = 0f
-                                    offsetYState.floatValue = 0f
-                                } else {
-
-                                    animate(
-                                        initialValue = 1f,
-                                        targetValue = DOUBLE_TAP_SCALE,
-                                        animationSpec = tween(220),
-                                    ) { value, _ ->
-                                        scaleState.floatValue = value
-                                        offsetXState.floatValue = pos.x * (1f - value)
-                                        offsetYState.floatValue = pos.y * (1f - value)
-                                    }
-                                    clampOffset()
-                                }
+                    onDoubleTap = if (doubleTapZoom) { position ->
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        zoomAnimation?.cancel()
+                        zoomAnimation = scope.launch {
+                            val startScale = scaleState.floatValue
+                            val startOffset = translation
+                            animate(
+                                initialValue = startScale,
+                                targetValue = if (startScale > 1f) 1f else DOUBLE_TAP_SCALE,
+                                animationSpec = tween(220),
+                            ) { value, _ ->
+                                scaleAround(position, startScale, startOffset, value)
                             }
                         }
-                    },
+                    } else null,
                 )
-            }
-            .graphicsLayer {
+            },
+    ) {
+        // Only the content layer moves; gesture coordinates and clipping stay in viewport space.
+        Box(
+            modifier = Modifier.matchParentSize().graphicsLayer {
                 scaleX = scaleState.floatValue
                 scaleY = scaleState.floatValue
-                translationX = offsetXState.floatValue
-                translationY = offsetYState.floatValue
+                translationX = translation.x
+                translationY = translation.y
             },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
     }
 }

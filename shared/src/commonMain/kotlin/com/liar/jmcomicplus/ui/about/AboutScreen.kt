@@ -55,7 +55,7 @@ import org.jetbrains.compose.resources.painterResource
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.Orientation
 import com.liar.jmcomicplus.ui.adaptive.mouseDragScroll
-private const val GITHUB_REPO_URL = "https://github.com/1wc10086/JMComicPlus"
+private const val GITHUB_REPO_URL = "https://github.com/y1cwsqs/y-manwa"
 
 private const val GITHUB_ISSUES_URL = "$GITHUB_REPO_URL/issues"
 

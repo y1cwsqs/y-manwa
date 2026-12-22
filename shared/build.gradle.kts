@@ -86,6 +86,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.sqldelight.android.driver)
+            implementation("androidx.webkit:webkit:1.12.1")
             implementation("androidx.media3:media3-exoplayer:1.5.1")
             implementation("androidx.media3:media3-ui:1.5.1")
         }

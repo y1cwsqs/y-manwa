@@ -64,7 +64,7 @@ fun FavoriteScreen(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val gridState = rememberLazyGridState()
                 LazyVerticalGrid(
-                    columns = comicGridCells(maxWidth),
+                    columns = comicGridCells(),
                     modifier = Modifier
                         .fillMaxSize()
                         .mouseDragScroll(Orientation.Vertical, gridState),

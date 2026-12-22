@@ -102,16 +102,21 @@ val jm18Tabs: List<ManwaTab> = listOf(
 /** 全部 tab（主 tab + 标签），用于按 key 查找。 */
 val allManwaTabs: List<ManwaTab> = manwaMainTabs + manwaTagTabs
 
-/** Manga18FX 顶部导航（对应官网 HOME / MANHWA / MANHUA / MANHWA RAW / POPULAR 与常用分类），已换成中文名。 */
+/** Manga18FX 主入口；其余分类由网站目录加载。 */
 val manga18fxTabs: List<ManwaTab> = listOf(
     ManwaTab(key = "home", label = "首页", sort = "-1", tag = "home"),
-    ManwaTab(key = "manhwa", label = "韩漫", sort = "-1", tag = "manhwa"),
-    ManwaTab(key = "manhua", label = "国漫", sort = "-1", tag = "manhua"),
-    ManwaTab(key = "raw", label = "生肉", sort = "-1", tag = "raw"),
-    ManwaTab(key = "hot", label = "热门", sort = "1", tag = "hot"),
-    ManwaTab(key = "uncensored", label = "无修", sort = "-1", tag = "uncensored"),
-    ManwaTab(key = "drama", label = "剧情", sort = "-1", tag = "drama"),
-    ManwaTab(key = "action", label = "动作", sort = "-1", tag = "action"),
+    ManwaTab(key = "today", label = "今日更新", sort = "-1", tag = "today"),
+)
+
+// Today is owned by the catalog home and its date-scoped pager, not the generic search screen.
+internal val manga18fxSearchTabs = manga18fxTabs.filterNot { it.key == "today" }
+
+internal val nhentaiTabs = listOf(
+    ManwaTab(key = "latest", label = "最新", sort = "recent", tag = ""),
+    ManwaTab(key = "popular", label = "热门", sort = "popular", tag = ""),
+    ManwaTab(key = "chinese", label = "中文作品", sort = "recent", tag = "chinese"),
+    ManwaTab(key = "japanese", label = "日文作品", sort = "recent", tag = "japanese"),
+    ManwaTab(key = "english", label = "英文作品", sort = "recent", tag = "english"),
 )
 
 /** 嬉皮漫画顶部导航：映射 /v1/home 的首页分区。 */

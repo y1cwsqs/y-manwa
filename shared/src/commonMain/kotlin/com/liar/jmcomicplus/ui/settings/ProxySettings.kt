@@ -114,14 +114,14 @@ fun ColumnScope.EmbeddedProxyItems(
         startIcon = Icons.Outlined.Link,
         shape = shape(1, 4),
         containerColor = containerColor,
-        enabled = state.supported,
+        enabled = state.supported && !state.busy,
         endContent = {
             TextButton(
                 onClick = {
                     ProxyController.resetSubscription()
-                    scope.launch { toastHost.showToast("已恢复默认订阅，代理重启生效") }
+                    scope.launch { toastHost.showToast("正在获取默认订阅") }
                 },
-                enabled = state.supported && !isDefaultSubscription,
+                enabled = state.supported && !state.busy && !isDefaultSubscription,
             ) {
                 Text("重置订阅")
             }
@@ -180,7 +180,7 @@ fun ColumnScope.EmbeddedProxyItems(
                         placeholder = { Text("粘贴 Clash 订阅链接，默认订阅不会显示在这里") },
                     )
                     Text(
-                        text = "保存后会自动重启代理生效；默认订阅保持隐藏。",
+                    text = "先验证订阅，成功后保存并重启已开启的代理。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 10.dp),
@@ -195,12 +195,10 @@ fun ColumnScope.EmbeddedProxyItems(
                         if (url.isEmpty()) return@TextButton
                         if (url == ProxyDefaults.SUBSCRIPTION_URL) {
                             ProxyController.resetSubscription()
-                            scope.launch { toastHost.showToast("已是默认订阅，代理重启生效") }
                         } else {
-                            ProxyController.setSubscriptionUrl(url)
                             ProxyController.refreshSubscription(url)
-                            scope.launch { toastHost.showToast("订阅已切换，代理重启生效") }
                         }
+                        scope.launch { toastHost.showToast("正在更新订阅") }
                     },
                 ) {
                     Text("保存并重启")
@@ -315,7 +313,7 @@ fun ColumnScope.EmbeddedProxyItems(
 }
 
 private fun shortenUrl(url: String): String {
-    val trimmed = url.trim()
+    val trimmed = url.trim().substringBefore('?').substringBefore('#')
     if (trimmed.length <= 34) return trimmed
     return trimmed.take(34) + "…"
 }

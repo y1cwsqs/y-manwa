@@ -6,6 +6,8 @@ import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ApiResult
 import com.liar.jmcomicplus.data.network.ComicSourceApi
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
+import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,24 +29,31 @@ data class ManwaUiState(
 
 class ManwaViewModel(
     private val api: ComicSourceApi = ManwaApi,
+    private val tabs: List<ManwaTab> = allManwaTabs,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ManwaUiState())
+    private val _uiState = MutableStateFlow(ManwaUiState(selectedKey = tabs.first().key))
     val uiState: StateFlow<ManwaUiState> = _uiState.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         load(reset = true)
     }
 
     fun selectTab(index: Int) {
-        val tab = allManwaTabs.getOrNull(index) ?: return
-        if (_uiState.value.selectedKey == tab.key) return
-        _uiState.update { it.copy(selectedKey = tab.key) }
+        val tab = tabs.getOrNull(index) ?: return
+        if (_uiState.value.selectedKey == tab.key && _uiState.value.keyword.isBlank()) return
+        _uiState.update { it.copy(selectedKey = tab.key, keyword = "", searchText = "") }
         load(reset = true)
     }
 
     fun toggleSearch() {
+        val returnToBrowse = _uiState.value.searchOpen && _uiState.value.keyword.isNotBlank()
         _uiState.update { it.copy(searchOpen = !it.searchOpen, searchText = "") }
+        if (returnToBrowse) {
+            _uiState.update { it.copy(keyword = "") }
+            load(reset = true)
+        }
     }
 
     fun openSearch() {
@@ -74,21 +83,21 @@ class ManwaViewModel(
     private fun load(reset: Boolean) {
         val state = _uiState.value
         val nextPage = if (reset) 1 else state.page + 1
+        loadJob?.cancel()
         _uiState.update {
             it.copy(
+                comics = if (reset) emptyList() else it.comics,
                 isLoading = reset,
                 isLoadingMore = !reset,
                 errorMsg = "",
-                page = nextPage,
             )
         }
-        viewModelScope.launch {
-            val current = _uiState.value
-            val tab = allManwaTabs.firstOrNull { it.key == current.selectedKey }
-            val result = if (current.keyword.isBlank()) {
+        loadJob = viewModelScope.launch {
+            val tab = tabs.firstOrNull { it.key == state.selectedKey }
+            val result = if (state.keyword.isBlank()) {
                 api.homeList(page = nextPage, tag = tab?.tag ?: "", sort = tab?.sort ?: "-1")
             } else {
-                api.searchComics(keyword = current.keyword, page = nextPage)
+                api.searchComics(keyword = if (api === NhentaiApi) nhentaiNormalizeQuery(state.keyword) else state.keyword, page = nextPage)
             }
             when (result) {
                 is ApiResult.Success -> {
@@ -99,6 +108,7 @@ class ManwaViewModel(
                             isLoading = false,
                             isLoadingMore = false,
                             hasMore = incoming.isNotEmpty() && result.data.hasMore,
+                            page = nextPage,
                             errorMsg = "",
                         )
                     }

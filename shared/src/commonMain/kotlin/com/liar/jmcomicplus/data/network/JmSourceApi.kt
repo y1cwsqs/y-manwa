@@ -19,14 +19,27 @@ object JmSourceApi : ComicSourceApi {
 
     private val repo get() = AppContainer.repository
 
-    /** 首页：禁漫周榜列表。tag 映射到分类，sort 预留。 */
-    override suspend fun homeList(page: Int, tag: String, sort: String): ApiResult<ManwaListPage> =
-        when (val r = repo.loadScheduleComics(categoryId = tag.toCategoryId(), typeId = "0", page = page)) {
+    /** 首页：禁漫周榜列表。分类按服务端真实分类表解析，避免写死 id 导致"点了没内容"。 */
+    override suspend fun homeList(page: Int, tag: String, sort: String): ApiResult<ManwaListPage> {
+        if (tag in CATEGORY_FILTER_TAGS) {
+            val categorySlug = resolveCategorySlug(tag)
+            return when (val result = repo.loadCategoryComics(categorySlug, sort, page)) {
+                is ApiResult.Success -> ApiResult.Success(
+                    ManwaListPage(
+                        comics = result.data.comics,
+                        hasMore = result.data.comics.isNotEmpty(),
+                    ),
+                )
+                is ApiResult.Error -> result
+            }
+        }
+        return when (val r = repo.loadScheduleComics(categoryId = resolveCategoryId(tag), typeId = "0", page = page)) {
             is ApiResult.Success -> ApiResult.Success(
                 ManwaListPage(comics = r.data.comics, hasMore = r.data.comics.isNotEmpty()),
             )
             is ApiResult.Error -> r
         }
+    }
 
     override suspend fun searchComics(keyword: String, page: Int): ApiResult<ManwaListPage> =
         when (
@@ -62,15 +75,68 @@ object JmSourceApi : ComicSourceApi {
     override suspend fun loadImage(url: String): ApiResult<ImageBitmap> =
         repo.decodeChapterImage(url, photoId = 0, scrambleId = 0, needsUnscramble = false)
 
-    /** tab 关键字 → 禁漫分类 id；未匹配按「全部」(0)。 */
-    private fun String.toCategoryId(): String = when (this) {
-        "doujin" -> "1"
-        "single" -> "2"
-        "short" -> "3"
-        "another" -> "4"
-        "hanman" -> "5"
-        "meiman" -> "6"
-        "3d" -> "7"
-        else -> "0"
+    /** tab 关键字 → 禁漫分类 slug。
+     *  - 顶层分类（最新/同人/单本/短篇/其他类）id 固定，直接返回；
+     *  - 韩漫/美漫/3D 属于子分类，从服务端分类表按名称匹配（首次请求后缓存），失败回退"全部"。
+     */
+    private suspend fun resolveCategoryId(tag: String): String {
+        when (tag) {
+            "latest" -> return "0"
+            "doujin" -> return "1"
+            "single" -> return "2"
+            "short" -> return "3"
+            "another" -> return "4"
+        }
+        val keyword = when (tag) {
+            "hanman" -> "韩"
+            "meiman" -> "美"
+            "3d" -> "3D"
+            else -> null
+        } ?: return "0"
+
+        val index = categoryIndex()
+        return index.entries.firstOrNull { it.key.contains(keyword, ignoreCase = true) }?.value ?: "0"
     }
+
+    private var cachedCategoryIndex: Map<String, String>? = null
+
+    private suspend fun resolveCategorySlug(tag: String): String {
+        val keywords = when (tag) {
+            "hanman" -> listOf("韩", "韓", "hanman", "korean", "korea")
+            "meiman" -> listOf("美", "american", "western")
+            "3d" -> listOf("3d")
+            else -> return "0"
+        }
+        val categories = categoryIndex()
+        return categories.entries.firstOrNull { (name, slug) ->
+            keywords.any { keyword ->
+                name.contains(keyword, ignoreCase = true) || slug.contains(keyword, ignoreCase = true)
+            }
+        }?.value ?: "0"
+    }
+
+    private suspend fun categoryIndex(): Map<String, String> {
+        cachedCategoryIndex?.let { return it }
+        val result = repo.loadCategories()
+        if (result !is ApiResult.Success) return emptyMap()
+        val map = buildMap {
+            fun add(c: com.liar.jmcomicplus.data.model.ComicCategory) {
+                val categorySlug = c.slug.ifBlank { c.id }
+                put(c.name, categorySlug)
+                put(c.slug, categorySlug)
+                fun addSubCategory(subCategory: com.liar.jmcomicplus.data.model.ComicCategory) {
+                    val subCategorySlug = subCategory.slug.ifBlank { subCategory.id }
+                    put(subCategory.name, subCategorySlug)
+                    put(subCategory.slug, subCategorySlug)
+                    subCategory.subCategories.forEach(::addSubCategory)
+                }
+                c.subCategories.forEach(::addSubCategory)
+            }
+            result.data.categories.forEach(::add)
+        }
+        cachedCategoryIndex = map
+        return map
+    }
+
+    private val CATEGORY_FILTER_TAGS = setOf("hanman", "meiman", "3d")
 }

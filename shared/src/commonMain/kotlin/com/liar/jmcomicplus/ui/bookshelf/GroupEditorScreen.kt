@@ -52,6 +52,7 @@ import com.liar.jmcomicplus.generated.resources.sort_mode_name
 import com.liar.jmcomicplus.generated.resources.sort_mode_updated
 import com.liar.jmcomicplus.generated.resources.sort_mode_recently_read
 import com.liar.jmcomicplus.ui.widget.ShapeDefaults
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 import org.jetbrains.compose.resources.stringResource
 import com.liar.jmcomicplus.ui.widget.enhanced.EnhancedTopAppBar
 import com.liar.jmcomicplus.ui.widget.preferences.PreferenceItem
@@ -71,6 +72,8 @@ fun GroupEditorScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = wallpaperPageColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
             EnhancedTopAppBar(
                 title = { Text(if (uiState.isEditing) stringResource(Res.string.group_editor_edit) else stringResource(Res.string.group_editor_create)) },

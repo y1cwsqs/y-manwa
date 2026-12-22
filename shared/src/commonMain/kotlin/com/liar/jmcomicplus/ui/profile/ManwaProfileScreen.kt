@@ -23,27 +23,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liar.jmcomicplus.AppMeta
 import com.liar.jmcomicplus.data.network.ComicSources
-import com.liar.jmcomicplus.data.update.UpdateChecker
-import com.liar.jmcomicplus.data.update.UpdateInfo
+import com.liar.jmcomicplus.data.update.UpdateState
 import com.liar.jmcomicplus.di.AppContainer
+import com.liar.jmcomicplus.ui.manwa.WnacgAccountEntry
 import com.liar.jmcomicplus.ui.widget.preferences.PreferenceItem
-import kotlinx.coroutines.launch
+import com.liar.jmcomicplus.ui.nicecat.NoyMangaAccountEntry
+import com.liar.jmcomicplus.ui.navigation.PICA_WEB_SOURCE
+import com.liar.jmcomicplus.ui.navigation.BAOZI_MANGA_SOURCE
+import com.liar.jmcomicplus.ui.navigation.contentSourceName
+import com.liar.jmcomicplus.ui.navigation.isOfficialWebSource
 
 /**
  * 「我的」页：按当前内容源显示。
- * - 漫蛙：仅应用级入口（设置 / 关于）。
- * - 禁漫：额外提供账号体系（登录 / 收藏 / 观看历史 / 每日签到）。
+ * 按源提供独立账号与收藏入口；禁漫另外保留历史和签到。
  */
 @Composable
 fun ManwaProfileScreen(
+    onCheckUpdate: () -> Unit,
     onNavigateToSettings: () -> Unit = {},
     onNavigateToAbout: () -> Unit = {},
     onNavigateToLogin: () -> Unit = {},
@@ -54,11 +56,8 @@ fun ManwaProfileScreen(
     val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
     val isJm = settings.activeSource == ComicSources.JM
 
-    var checking by remember { mutableStateOf(false) }
-    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
-    var showLatestDialog by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val uriHandler = LocalUriHandler.current
+    val updateState by AppContainer.updateRepository.state.collectAsStateWithLifecycle()
+    var showJmLogout by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -67,6 +66,28 @@ fun ManwaProfileScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        when (settings.activeSource) {
+            ComicSources.MANWA -> ManwaAccountSection()
+            ComicSources.WNACG -> WnacgAccountEntry()
+            ComicSources.NHENTAI -> NhentaiAccountSection()
+            ComicSources.NICECAT -> Text(
+                "NiceCat 在 App 内的收藏保存到本地书架。官网账号、书架和阅读历史与本地独立。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ComicSources.NOYMANGA -> NoyMangaAccountEntry()
+            BAOZI_MANGA_SOURCE -> Text(
+                "包子漫画在首页直连官网。搜索和阅读由官网提供，不与 App 书架同步。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PICA_WEB_SOURCE -> Text(
+                "在首页通过 App 内置代理打开网页，确认分流线路后再使用网页登录页。账号与书架不在 App 中同步。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         if (isJm) {
             PreferenceItem(
                 title = if (settings.isLoggedIn) {
@@ -77,20 +98,25 @@ fun ManwaProfileScreen(
                 subtitle = if (settings.isLoggedIn) {
                     "已登录 · 收藏与历史可同步"
                 } else {
-                    "登录后可使用收藏、历史、签到"
+                    "登录后可使用收藏和历史"
                 },
                 startIcon = Icons.Outlined.AccountCircle,
                 shape = RoundedCornerShape(12.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                onClick = onNavigateToLogin,
+                onClick = { if (settings.isLoggedIn) showJmLogout = true else onNavigateToLogin() },
             )
+        }
+        if (!isOfficialWebSource(settings.activeSource)) {
             PreferenceItem(
                 title = "我的收藏",
+                subtitle = "只显示${contentSourceName(settings.activeSource)}的收藏",
                 startIcon = Icons.Outlined.FavoriteBorder,
                 shape = RoundedCornerShape(12.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 onClick = onNavigateToFavorites,
             )
+        }
+        if (isJm) {
             PreferenceItem(
                 title = "观看历史",
                 startIcon = Icons.Outlined.History,
@@ -98,31 +124,28 @@ fun ManwaProfileScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 onClick = onNavigateToHistory,
             )
-            PreferenceItem(
-                title = "每日签到",
-                startIcon = Icons.Outlined.CheckCircle,
-                shape = RoundedCornerShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                onClick = onNavigateToDailyCheck,
-            )
+            if (!settings.autoCheckIn) {
+                PreferenceItem(
+                    title = "每日签到",
+                    startIcon = Icons.Outlined.CheckCircle,
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    onClick = onNavigateToDailyCheck,
+                )
+            }
         }
 
         PreferenceItem(
-            title = if (checking) "检查更新中…" else "检查更新",
-            subtitle = "当前版本 ${AppMeta.APP_VERSION}",
+            title = "检查更新",
+            subtitle = when (val state = updateState) {
+                is UpdateState.Available -> "发现新版本 ${state.release.tag} · 当前 ${AppMeta.APP_VERSION}"
+                UpdateState.Checking -> "检查更新中…"
+                else -> "当前版本 ${AppMeta.APP_VERSION}"
+            },
             startIcon = Icons.Outlined.Refresh,
             shape = RoundedCornerShape(12.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            onClick = {
-                if (!checking) {
-                    checking = true
-                    scope.launch {
-                        val info = UpdateChecker.check(AppMeta.APP_VERSION)
-                        checking = false
-                        if (info != null) updateInfo = info else showLatestDialog = true
-                    }
-                }
-            },
+            onClick = onCheckUpdate,
         )
         PreferenceItem(
             title = "设置",
@@ -140,32 +163,18 @@ fun ManwaProfileScreen(
         )
     }
 
-    updateInfo?.let { info ->
+    if (isJm && showJmLogout) {
         AlertDialog(
-            onDismissRequest = { updateInfo = null },
-            title = { Text("发现新版本 ${info.version}") },
-            text = { Text(info.changelog.ifBlank { "点击下载安装最新版本" }) },
+            onDismissRequest = { showJmLogout = false },
+            title = { Text("退出禁漫账号？") },
+            text = { Text("只退出禁漫账号，不影响其他漫画源和本地书架。") },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        runCatching { uriHandler.openUri(info.downloadUrl) }
-                        updateInfo = null
-                    },
-                ) { Text("下载") }
+                TextButton(onClick = {
+                    AppContainer.repository.logout()
+                    showJmLogout = false
+                }) { Text("退出禁漫") }
             },
-            dismissButton = {
-                TextButton(onClick = { updateInfo = null }) { Text("稍后") }
-            },
-        )
-    }
-    if (showLatestDialog) {
-        AlertDialog(
-            onDismissRequest = { showLatestDialog = false },
-            title = { Text("已是最新版本") },
-            text = { Text("当前 ${AppMeta.APP_VERSION} 已是最新。") },
-            confirmButton = {
-                TextButton(onClick = { showLatestDialog = false }) { Text("好") }
-            },
+            dismissButton = { TextButton(onClick = { showJmLogout = false }) { Text("取消") } },
         )
     }
 }

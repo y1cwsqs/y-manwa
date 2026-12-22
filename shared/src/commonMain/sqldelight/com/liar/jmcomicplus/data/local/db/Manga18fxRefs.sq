@@ -1,0 +1,19 @@
+CREATE TABLE manga18fx_ref (
+    kind INTEGER NOT NULL CHECK (kind IN (0, 1)),
+    id INTEGER NOT NULL CHECK (id BETWEEN -2999999 AND -2000000),
+    slug TEXT NOT NULL,
+    chapter_number INTEGER NOT NULL CHECK (
+        (kind = 0 AND chapter_number = -1) OR (kind = 1 AND chapter_number BETWEEN 0 AND 2147483647)
+    ),
+    PRIMARY KEY (kind, id),
+    UNIQUE (kind, slug, chapter_number)
+);
+
+putManga18fxRef:
+INSERT OR IGNORE INTO manga18fx_ref(kind, id, slug, chapter_number) VALUES (?, ?, ?, ?);
+
+findManga18fxId:
+SELECT id FROM manga18fx_ref WHERE kind = ? AND slug = ? AND chapter_number = ?;
+
+findManga18fxRef:
+SELECT slug, chapter_number AS chapterNumber FROM manga18fx_ref WHERE kind = ? AND id = ?;

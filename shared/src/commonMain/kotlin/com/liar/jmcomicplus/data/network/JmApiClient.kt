@@ -89,6 +89,8 @@ class JmApiClient(
 
     private val cookieMutex = Mutex()
     private val cookies = LinkedHashMap<String, String>()
+    private var cookieGeneration = 0L
+    private data class CookieSnapshot(val header: String?, val generation: Long)
 
     private fun createClient(): HttpClient = httpClient {
         install(HttpTimeout) {
@@ -100,6 +102,7 @@ class JmApiClient(
 
     suspend fun clearCookies() {
         cookieMutex.withLock {
+            cookieGeneration++
             cookies.clear()
             onCookiesChanged("")
         }
@@ -109,22 +112,20 @@ class JmApiClient(
         parseCookiePairs(header).forEach { (name, value) -> cookies[name] = value }
     }
 
-    private suspend fun snapshotCookieHeader(): String? {
-        cookieMutex.withLock {
-            if (cookies.isEmpty()) return null
-            return buildString {
-                for ((name, value) in cookies) {
-                    if (isNotEmpty()) append("; ")
-                    append(name).append('=').append(value)
-                }
-            }
-        }
+    suspend fun hasCookies(): Boolean = cookieMutex.withLock { cookies.isNotEmpty() }
+
+    /** Reject cookie updates from requests started before the login completed. */
+    suspend fun sealCookies() { cookieMutex.withLock { cookieGeneration++ } }
+
+    private suspend fun snapshotCookies(): CookieSnapshot = cookieMutex.withLock {
+        CookieSnapshot(buildCookieHeader().ifEmpty { null }, cookieGeneration)
     }
 
-    private suspend fun captureCookies(response: HttpResponse) {
+    private suspend fun captureCookies(response: HttpResponse, generation: Long) {
         val setCookies = response.headers.getAll(HttpHeaders.SetCookie).orEmpty()
         if (setCookies.isNotEmpty()) {
             cookieMutex.withLock {
+                if (generation != cookieGeneration) return@withLock
                 var changed = false
                 for (raw in setCookies) {
                     val pair = raw.substringBefore(';').trim()
@@ -168,13 +169,13 @@ class JmApiClient(
         val ts = currentEpochSeconds()
         val token = md5Hex("$ts${JmApiConstants.AppTokenSecret}")
         val url = buildUrl(path)
-        val cookieHeader = snapshotCookieHeader()
+        val cookie = snapshotCookies()
 
         val response = if (form.isEmpty()) {
             client.request(url) {
                 this.method = method
                 query.forEach { (key, value) -> parameter(key, value) }
-                appendAuthHeaders(ts, token, cookieHeader)
+                appendAuthHeaders(ts, token, cookie.header)
             }
         } else {
             client.submitFormWithBinaryData(
@@ -185,11 +186,11 @@ class JmApiClient(
             ) {
                 this.method = method
                 query.forEach { (key, value) -> parameter(key, value) }
-                appendAuthHeaders(ts, token, cookieHeader)
+                appendAuthHeaders(ts, token, cookie.header)
             }
         }
 
-        captureCookies(response)
+        captureCookies(response, cookie.generation)
         val body = response.bodyAsText()
         return parseEnvelope(body, ts, url)
     }
@@ -203,13 +204,13 @@ class JmApiClient(
         val ts = currentEpochSeconds()
         val token = md5Hex("$ts$tokenSecret")
         val url = buildUrl(path, baseUrl)
-        val cookieHeader = snapshotCookieHeader()
+        val cookie = snapshotCookies()
         val response = client.request(url) {
             method = HttpMethod.Get
             query.forEach { (key, value) -> parameter(key, value) }
-            appendAuthHeaders(ts, token, cookieHeader)
+            appendAuthHeaders(ts, token, cookie.header)
         }
-        captureCookies(response)
+        captureCookies(response, cookie.generation)
         return response.bodyAsText()
     }
 

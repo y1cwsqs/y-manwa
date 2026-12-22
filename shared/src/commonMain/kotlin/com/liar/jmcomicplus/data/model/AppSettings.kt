@@ -4,6 +4,18 @@ import com.liar.jmcomicplus.data.network.JmApiConstants
 import com.liar.jmcomicplus.proxy.ProxyDefaults
 import kotlinx.serialization.Serializable
 
+internal const val MAX_DOWNLOAD_CHAPTERS = 8
+internal const val MAX_DOWNLOAD_IMAGES_PER_CHAPTER = 12
+internal const val NO_DOWNLOAD_SPEED_LIMIT = 0
+internal const val DOWNLOAD_DEFAULTS_VERSION = 1
+
+internal fun AppSettings.withCurrentDownloadDefaults(): AppSettings =
+    if (downloadDefaultsVersion >= DOWNLOAD_DEFAULTS_VERSION) this else copy(
+        maxConcurrentDownloads = if (maxConcurrentDownloads == 4) MAX_DOWNLOAD_CHAPTERS else maxConcurrentDownloads,
+        imageConcurrency = if (imageConcurrency == 8) MAX_DOWNLOAD_IMAGES_PER_CHAPTER else imageConcurrency,
+        downloadDefaultsVersion = DOWNLOAD_DEFAULTS_VERSION,
+    )
+
 @Serializable
 enum class NightMode(val label: String) {
     System("跟随系统"),
@@ -105,6 +117,8 @@ data class AppSettings(
 
     val readMode: ReadMode = ReadMode.Webtoon,
 
+    val chapterCatalogDescending: Boolean = false,
+
     val showPageNumber: Boolean = false,
 
     val readerTheme: ReaderTheme = ReaderTheme.Auto,
@@ -119,7 +133,7 @@ data class AppSettings(
 
     val borderWidth: Float = 0f,
 
-    val autoCheckUpdate: Boolean = false,
+    val autoCheckUpdate: Boolean = true,
 
     val language: AppLanguage = AppLanguage.System,
 
@@ -139,20 +153,22 @@ data class AppSettings(
 
     val downloadPath: String = "",
 
-    /** 同时下载的章节数（章节级并发），上限见 DownloadEngine.MAX_CONCURRENCY_CEILING。 */
-    val maxConcurrentDownloads: Int = 4,
+    /** 同时下载的章节数（章节级并发）。 */
+    val maxConcurrentDownloads: Int = MAX_DOWNLOAD_CHAPTERS,
 
-    /** 单章内同时下载的图片数（图片级并发），上限见 DownloadEngine.MAX_IMAGE_CONCURRENCY_CEILING。 */
-    val imageConcurrency: Int = 6,
+    /** 单章内同时下载的图片数（图片级并发）。 */
+    val imageConcurrency: Int = MAX_DOWNLOAD_IMAGES_PER_CHAPTER,
 
-    val downloadSpeedLimit: Int = 0,
+    val downloadSpeedLimit: Int = NO_DOWNLOAD_SPEED_LIMIT,
 
-    val proxyEnabled: Boolean = true,
+    val downloadDefaultsVersion: Int = 0,
+
+    val proxyEnabled: Boolean = false,
 
     val proxySubscriptionUrl: String = ProxyDefaults.SUBSCRIPTION_URL,
 
-    /** 默认线路：台湾家宽 2 直连节点（订阅里名字含「家宽2-直连」）。 */
-    val proxySelectedNode: String = "台湾🚀家宽2-直连",
+    /** 用户选择的节点名；发布版本不携带个人默认节点。 */
+    val proxySelectedNode: String = "",
 
     /** 首次进入线路页时是否已自动套用默认节点（只执行一次，之后尊重手动选择）。 */
     val proxyDefaultApplied: Boolean = false,
@@ -162,6 +178,9 @@ data class AppSettings(
 
     /** 各内容源的累计使用时长（秒），key 为源 id。 */
     val sourceUsageSeconds: Map<String, Long> = emptyMap(),
+
+    /** Custom order of source IDs, shared by the startup and in-app pickers. */
+    val sourceOrder: List<String> = emptyList(),
 
     /** 漫蛙直连线路（base url），空 = 启动时自动选可用线路。 */
     val manwaHost: String = "",
@@ -186,6 +205,9 @@ data class AppSettings(
 
     /** 漫蛙首页分页模式。 */
     val manwaPagerMode: ManwaPagerMode = ManwaPagerMode.Stream,
+
+    val appWallpaper: AppWallpaper? = null,
+    val wallpaperScrim: Int = DEFAULT_WALLPAPER_SCRIM,
 )
 
 object ThemeDefaults {

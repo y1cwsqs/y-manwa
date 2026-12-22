@@ -19,15 +19,15 @@ expect object ProxyController {
     /** 切换线路（对应订阅里的 select 分组）。 */
     fun selectNode(name: String)
 
+    /** Wait for the core to confirm this exact node, including an explicit re-selection. */
+    internal suspend fun activateNode(name: String): Boolean
+
     /** 对当前分组内的全部线路测速（延迟，ms）。 */
     fun measureDelays()
 
-    /** 重新拉取订阅并重启内核。 */
+    /** 验证并保存订阅；代理启用时重启内核。 */
     fun refreshSubscription(url: String)
 
-    /** 仅保存订阅链接（不触发拉取）。 */
-    fun setSubscriptionUrl(url: String)
-
-    /** 恢复内置默认订阅链接，清掉自定义订阅缓存并重启内核生效。 */
+    /** 验证并恢复当前构建的默认订阅。 */
     fun resetSubscription()
 }

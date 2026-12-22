@@ -35,7 +35,7 @@ import com.liar.jmcomicplus.data.network.ChapterImageDecoder
 import com.liar.jmcomicplus.data.network.ChapterImages
 import com.liar.jmcomicplus.data.network.JmApiClient
 import com.liar.jmcomicplus.data.network.JmApiService
-import com.liar.jmcomicplus.data.network.createDatabaseDriver
+import com.liar.jmcomicplus.di.AppContainer
 import com.liar.jmcomicplus.data.network.currentEpochSeconds
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
 import com.liar.jmcomicplus.data.network.dto.toComment
@@ -50,6 +50,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class JmComicRepository : ComicRepository {
 
@@ -71,7 +73,7 @@ class JmComicRepository : ComicRepository {
     private val _sourceAccounts = MutableStateFlow<List<SourceAccount>>(emptyList())
     override val sourceAccounts: StateFlow<List<SourceAccount>> = _sourceAccounts.asStateFlow()
 
-    private val databaseDriver = createDatabaseDriver()
+    private val databaseDriver = AppContainer.databaseDriver
     private val storage = AppSettingsStorage(databaseDriver)
     private val localFavoriteStore = LocalFavoriteStore(databaseDriver)
     private val bookshelfStore = BookshelfStore(databaseDriver)
@@ -88,35 +90,21 @@ class JmComicRepository : ComicRepository {
     private val chapterImageDecoder = ChapterImageDecoder(apiClient)
 
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val jmSessionLock = Mutex()
+    private class JmSession(val accountId: Int?)
+    private val jmSession = MutableStateFlow(JmSession(null))
 
     init {
 
         _settings.value = storage.load()
+        jmSession.value = JmSession(_settings.value.jmAccountId())
         migrateLegacyApiHost()
-        migrateLegacySubscriptionUrl()
         _searchHistory.value = storage.loadSearchHistory()
 
         apiClient.restoreCookies(storage.loadCookies())
 
         _sourceAccounts.value = sourceAccountStore.loadAll()
         _sourceAccounts.value.forEach { applySourceSession(it.source, it.credential) }
-    }
-
-    /**
-     * 旧版内置订阅链接已更换，升级后把持久化的旧默认链接自动迁移到新默认，
-     * 避免代理继续用失效订阅。
-     */
-    private fun migrateLegacySubscriptionUrl() {
-        val current = _settings.value
-        val url = current.proxySubscriptionUrl.trim()
-        // 只要持久化的订阅不等于当前默认，就迁移到默认（订阅不可自定义，统一走内置订阅）。
-        if (url.isNotBlank() && url != com.liar.jmcomicplus.proxy.ProxyDefaults.SUBSCRIPTION_URL) {
-            val migrated = current.copy(
-                proxySubscriptionUrl = com.liar.jmcomicplus.proxy.ProxyDefaults.SUBSCRIPTION_URL,
-            )
-            _settings.value = migrated
-            storage.save(migrated)
-        }
     }
 
     /**
@@ -145,16 +133,16 @@ class JmComicRepository : ComicRepository {
 
     private fun persist(transform: (AppSettings) -> AppSettings) {
         val newValue = transform(_settings.value)
-        _settings.value = newValue
         storage.save(newValue)
+        _settings.value = newValue
     }
 
-    private suspend fun <T> safeCall(block: suspend () -> ApiResult<T>): ApiResult<T> = try {
+    private suspend fun <T> safeCall(errorMessage: String? = null, block: suspend () -> ApiResult<T>): ApiResult<T> = try {
         block()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        ApiResult.Error(e.message ?: "网络错误")
+        ApiResult.Error(errorMessage ?: e.message ?: "网络错误")
     }
 
     override suspend fun loadHome(): ApiResult<List<HomeCategory>> = safeCall {
@@ -281,39 +269,36 @@ class JmComicRepository : ComicRepository {
     }
 
     override suspend fun loadComicDetail(id: Int): ApiResult<JmComic> = safeCall {
+        val session = jmSession.value
+        val startRevision = _favoritesVersion.value
         when (val result = apiService.getComicDetail(id)) {
             is ApiResult.Success -> {
                 val comic = result.data.toJmComic(effectiveImageHost())
-
-                val isLocalFavorite = try {
-                    !_settings.value.isLoggedIn && localFavoriteStore.contains(id, localProfileKey())
-                } catch (e: Exception) {
-                    false
+                val account = session.accountId
+                if (account != null && jmSession.value === session && _favoritesVersion.value == startRevision &&
+                    comic.id == id && comic.isFavorite &&
+                    !localFavoriteStore.contains(id, account)
+                ) {
+                    localFavoriteStore.cacheDetailFavorite(account, comic)
+                    _favoritesVersion.update { it + 1 }
                 }
-                ApiResult.Success(if (isLocalFavorite) comic.copy(isFavorite = true) else comic)
+                ApiResult.Success(comic.copy(isFavorite = isLocalFavorite(id)))
             }
             is ApiResult.Error -> result
         }
     }
 
-    override suspend fun loadFavorites(page: Int): ApiResult<FavoritePage> {
-        if (!_settings.value.isLoggedIn) {
-            return ApiResult.Error("请先登录")
-        }
-        return safeCall {
-            when (val result = apiService.getFavorites(page)) {
-                is ApiResult.Success -> {
-                    ApiResult.Success(
-                        FavoritePage(
-                            comics = result.data.list.map { it.toJmComic(effectiveImageHost()) },
-                            total = result.data.total,
-                        ),
-                    )
-                }
-                is ApiResult.Error -> result
-            }
+    override suspend fun loadFavorites(page: Int): ApiResult<FavoritePage> = jmSessionLock.withLock {
+        val session = jmSession.value
+        val account = session.accountId ?: return@withLock ApiResult.Error("请先登录")
+        safeCall {
+            val result = favoritePage(page, account)
+            if (jmSession.value === session) result else ApiResult.Error("JM 账号已切换")
         }
     }
+
+    private suspend fun favoritePage(page: Int, accountId: Int): ApiResult<FavoritePage> =
+        apiService.getFavorites(page, effectiveImageHost(), accountId)
 
     override suspend fun loadWatchHistory(page: Int): ApiResult<WatchHistoryPage> {
         if (!_settings.value.isLoggedIn) return ApiResult.Error("请先登录")
@@ -331,7 +316,15 @@ class JmComicRepository : ComicRepository {
     }
 
     override suspend fun loadDailyCheckInfo(): ApiResult<DailyCheckInfo> {
-        val userId = _settings.value.userProfile?.id ?: return ApiResult.Error("请先登录")
+        return jmSessionLock.withLock {
+            val session = jmSession.value
+            val userId = session.accountId ?: return@withLock ApiResult.Error("请先登录")
+            val info = dailyCheckInfo(userId)
+            if (jmSession.value === session) info else ApiResult.Error("禁漫账号已切换")
+        }
+    }
+
+    private suspend fun dailyCheckInfo(userId: Int): ApiResult<DailyCheckInfo> {
         return safeCall {
             when (val result = apiService.getDailyCheckInfo(userId)) {
                 is ApiResult.Success -> {
@@ -361,28 +354,109 @@ class JmComicRepository : ComicRepository {
         }
     }
 
-    override suspend fun checkIn(dailyId: Int): ApiResult<String> {
-        val userId = _settings.value.userProfile?.id ?: return ApiResult.Error("请先登录")
+    override suspend fun checkIn(dailyId: Int): ApiResult<String> = jmSessionLock.withLock {
+        val session = jmSession.value
+        if (session.accountId == null) return@withLock ApiResult.Error("请先登录")
+        val today = currentLocalDate()
+        if (_settings.value.lastCheckInDate == today) return@withLock ApiResult.Success("今日已签到")
+        submitDailyCheck(session, dailyId, today)
+    }
+
+    private suspend fun submitDailyCheck(session: JmSession, dailyId: Int, today: String): ApiResult<String> {
+        val userId = session.accountId ?: return ApiResult.Error("请先登录")
+        if (dailyId <= 0) return ApiResult.Error("禁漫没有返回有效的签到活动")
         return safeCall {
+            if (jmSession.value !== session || !apiClient.hasCookies()) return@safeCall ApiResult.Error("请重新登录禁漫")
             when (val result = apiService.checkIn(userId, dailyId)) {
-                is ApiResult.Success -> ApiResult.Success(result.data.msg.ifBlank { "签到成功" })
+                is ApiResult.Success -> {
+                    if (!rememberJmCheckIn(session, today)) return@safeCall ApiResult.Error("禁漫账号已切换")
+                    ApiResult.Success(result.data.msg.ifBlank { "签到成功" })
+                }
                 is ApiResult.Error -> result
             }
         }
     }
 
-    override fun loadLocalFavorites(): List<JmComic> =
-        localFavoriteStore.load(localProfileKey())
-
-    override fun toggleLocalFavorite(comic: JmComic) {
-        val profileKey = localProfileKey()
-
-        if (localFavoriteStore.contains(comic.id, profileKey)) {
-            localFavoriteStore.remove(comic.id, profileKey)
-        } else {
-            localFavoriteStore.save(comic.copy(isFavorite = true), profileKey)
+    private fun rememberJmCheckIn(session: JmSession, date: String): Boolean {
+        if (jmSession.value !== session) return false
+        persist { settings ->
+            if (jmSession.value === session && settings.jmAccountId() == session.accountId) settings.copy(lastCheckInDate = date)
+            else settings
         }
-        _favoritesVersion.update { it + 1 }
+        return jmSession.value === session
+    }
+
+    override fun loadLocalFavorites(sourceId: String): List<JmComic> = localFavoriteStore.load(jmSession.value.accountId, sourceId)
+
+    override fun isLocalFavorite(comicId: Int): Boolean = localFavoriteStore.contains(comicId, jmSession.value.accountId)
+
+    override suspend fun refreshBookshelfFavorites(): ApiResult<Unit> = jmSessionLock.withLock {
+        val session = jmSession.value
+        val accountId = session.accountId ?: return@withLock if (_settings.value.isLoggedIn) {
+            ApiResult.Error("请重新登录 JM 以同步收藏")
+        } else ApiResult.Success(Unit)
+
+        safeCall(errorMessage = "禁漫收藏暂时无法同步，请检查网络和代理；本地收藏已保留") {
+            if (!apiClient.hasCookies()) return@safeCall ApiResult.Error("禁漫登录会话已失效，请重新登录；本地收藏已保留")
+            val firstAddedAt = currentEpochSeconds()
+            var imported = 0
+            when (val remote = fetchJmFavoriteSnapshot(
+                isCurrent = { jmSession.value === session },
+                onVerifiedPage = { comics ->
+                    if (apiClient.hasCookies() && jmSession.value === session) {
+                        localFavoriteStore.mergeCloudFavorites(accountId, comics, firstAddedAt - imported)
+                        imported += comics.size
+                        _favoritesVersion.update { it + 1 }
+                    }
+                },
+                loadPage = { page -> favoritePage(page, accountId) },
+            )) {
+                is ApiResult.Success -> {
+                    if (!apiClient.hasCookies() || jmSession.value !== session) {
+                        return@safeCall ApiResult.Error("禁漫登录会话已变更，本地收藏已保留")
+                    }
+                    localFavoriteStore.replaceCloudFavorites(accountId, remote.data)
+                    _favoritesVersion.update { it + 1 }
+                    // Pending writes do not get in the way of displaying the account's downloaded list.
+                    flushFavoriteIntents(session)
+                }
+                is ApiResult.Error -> remote
+            }
+        }
+    }
+
+    private fun scheduleFavoriteSync(session: JmSession) {
+        if (session.accountId == null) return
+        repositoryScope.launch {
+            jmSessionLock.withLock {
+                if (jmSession.value === session && apiClient.hasCookies()) safeCall { flushFavoriteIntents(session) }
+            }
+        }
+    }
+
+    private suspend fun flushFavoriteIntents(session: JmSession): ApiResult<Unit> {
+        val account = session.accountId ?: return ApiResult.Success(Unit)
+        var retryNeeded = false
+        for ((comicId, desired) in localFavoriteStore.pending(account)) {
+            if (jmSession.value !== session) return ApiResult.Error("JM 账号已切换")
+            if (!apiClient.hasCookies()) return ApiResult.Error("JM 登录会话已失效，本地收藏已保留")
+            if (localFavoriteStore.intent(account, comicId) != desired) continue
+            val synced = syncJmFavorite(
+                desired = desired,
+                isCurrent = { jmSession.value === session && localFavoriteStore.intent(account, comicId) == desired },
+                readFavorite = { safeCall { apiService.getExplicitFavoriteStatus(comicId) } },
+                toggleOnce = {
+                    if (apiClient.hasCookies() && jmSession.value === session && localFavoriteStore.intent(account, comicId) == desired) {
+                        safeCall { apiService.favoriteComic(comicId) }
+                    } else ApiResult.Error("JM 登录或收藏状态已变更，本地记录已保留")
+                },
+            )
+            when (synced) {
+                is ApiResult.Success -> if (jmSession.value === session) localFavoriteStore.confirmIntent(account, comicId, desired)
+                is ApiResult.Error -> retryNeeded = true
+            }
+        }
+        return if (retryNeeded) ApiResult.Error("部分 JM 收藏尚未同步，已保存在书架；可稍后刷新重试") else ApiResult.Success(Unit)
     }
 
     override fun loadBookshelfGroups(): List<BookshelfGroup> = bookshelfStore.groups()
@@ -436,49 +510,32 @@ class JmComicRepository : ComicRepository {
     }
 
     override fun applyComicGroupSelection(comic: JmComic, wantFavorite: Boolean, groupIds: Set<Long>) {
-        val loggedIn = _settings.value.isLoggedIn
-        val currentFavorite = if (loggedIn) {
-            comic.isFavorite
-        } else {
-            localFavoriteStore.contains(comic.id, localProfileKey())
+        if (comic.id == 0) return
+        val session = jmSession.value
+        val hasFavorite = localFavoriteStore.contains(comic.id, session.accountId)
+        if (hasFavorite != wantFavorite) {
+            localFavoriteStore.change(comic, wantFavorite, session.accountId)
+            _favoritesVersion.update { it + 1 }
+            if (comic.id > 0) scheduleFavoriteSync(session)
         }
-        when {
-            loggedIn && wantFavorite != currentFavorite -> {
-
-                repositoryScope.launch {
-                    toggleFavorite(comic.id)
-                }
-            }
-            !loggedIn && wantFavorite -> {
-                localFavoriteStore.save(comic.copy(isFavorite = true), localProfileKey())
-                _favoritesVersion.update { it + 1 }
-            }
-            !loggedIn -> {
-                localFavoriteStore.remove(comic.id, localProfileKey())
-                _favoritesVersion.update { it + 1 }
-            }
-        }
-        bookshelfStore.setComicMembership(comic, groupIds)
-        if (!wantFavorite) {
-
-            bookshelfStore.removeComicFromAllGroups(comic.id)
-        }
+        if (wantFavorite) bookshelfStore.setComicMembership(comic, groupIds)
+        else bookshelfStore.removeComicFromAllGroups(comic.id)
         _bookshelfVersion.update { it + 1 }
     }
 
     override fun removeBookshelfComics(comics: List<JmComic>) {
         if (comics.isEmpty()) return
-        val loggedIn = _settings.value.isLoggedIn
+        val session = jmSession.value
+        var changedJm = false
         comics.distinctBy { it.id }.forEach { comic ->
-            if (loggedIn) {
-                repositoryScope.launch { toggleFavorite(comic.id) }
-            } else {
-                localFavoriteStore.remove(comic.id, localProfileKey())
-            }
+            if (!localFavoriteStore.contains(comic.id, session.accountId)) return@forEach
+            localFavoriteStore.change(comic, false, session.accountId)
+            if (comic.id > 0) changedJm = true
             bookshelfStore.removeComicFromAllGroups(comic.id)
         }
         _favoritesVersion.update { it + 1 }
         _bookshelfVersion.update { it + 1 }
+        if (changedJm) scheduleFavoriteSync(session)
     }
 
     override fun recordComicRead(comicId: Int) {
@@ -545,23 +602,22 @@ class JmComicRepository : ComicRepository {
         else -> Unit
     }
 
-    override suspend fun autoCheckInIfNeeded(): Boolean {
+    override suspend fun autoCheckInIfNeeded(): Boolean = jmSessionLock.withLock {
+        val session = jmSession.value
+        val userId = session.accountId ?: return@withLock false
         val settings = _settings.value
-        if (!settings.autoCheckIn || !settings.isLoggedIn) return false
         val today = currentLocalDate()
-        if (settings.lastCheckInDate == today) return false
-        val userId = settings.userProfile?.id ?: return false
-        val info = when (val result = loadDailyCheckInfo()) {
-            is ApiResult.Success -> result.data
-            is ApiResult.Error -> return false
-        }
-        return when (val result = checkIn(info.dailyId)) {
-            is ApiResult.Success -> {
-                persist { it.copy(lastCheckInDate = today) }
-                true
-            }
-            is ApiResult.Error -> false
-        }
+        runJmAutomaticCheckIn(
+            enabled = settings.autoCheckIn && settings.jmAccountId() == userId,
+            today = today,
+            lastDate = settings.lastCheckInDate,
+            canContinue = { jmSession.value === session && _settings.value.autoCheckIn && currentLocalDate() == today },
+            loadInfo = {
+                if (apiClient.hasCookies()) dailyCheckInfo(userId) else ApiResult.Error("请重新登录禁漫")
+            },
+            recordExisting = { rememberJmCheckIn(session, today) },
+            submit = { dailyId -> submitDailyCheck(session, dailyId, today) },
+        )
     }
 
     override fun searchDiscovery(): SearchDiscovery = SearchDiscovery()
@@ -577,21 +633,21 @@ class JmComicRepository : ComicRepository {
     ): ApiResult<ImageBitmap> =
         safeCall { chapterImageDecoder.decode(url, photoId, scrambleId, needsUnscramble) }
 
-    override suspend fun fetchImageBytes(url: String): ByteArray =
-        if (isManwaImageUrl(url)) {
+    override suspend fun fetchImageBytes(url: String): ByteArray {
+        val isManwa = ManwaApi.isImageUrl(url)
+        val bytes = if (isManwa) {
             // 漫蛙图片的 UA/Referer 与禁漫不同，且可能加密，必须走漫蛙客户端。
             ManwaApi.downloadImageBytes(url)
         } else {
             apiClient.downloadBytes(url)
         }
-
-    /** 判断图片 URL 是否属于漫蛙（镜像域名或含 manwa 字样）。 */
-    private fun isManwaImageUrl(url: String): Boolean {
-        val host = Regex("^https?://([^/]+)").find(url)?.groupValues?.get(1) ?: return false
-        if (host.contains("manwa", ignoreCase = true)) return true
-        return ManwaApi.lines.any { line ->
-            line.baseUrl.removePrefix("https://").removePrefix("http://").trimEnd('/') == host
+        // 兜底：漫蛙图片常走 CDN 域名（不含 "manwa"），会被判定成非漫蛙而跳过解密，
+        // 导致存进 CBZ 的是密文、离线阅读全黑。这里发现"不是图片"就强制解一次。
+        if (!ManwaApi.looksLikeImageBytes(bytes)) {
+            val decrypted = ManwaApi.decryptImageBytesIfNeeded(bytes)
+            if (ManwaApi.looksLikeImageBytes(decrypted)) return decrypted
         }
+        return bytes
     }
 
     override suspend fun decodeChapterBytes(
@@ -657,25 +713,32 @@ class JmComicRepository : ComicRepository {
         replyCommentId: Int?,
     ): ApiResult<Unit> = safeCall { apiService.postComment(content, comicId, replyCommentId) }
 
-    override suspend fun toggleFavorite(id: Int): ApiResult<Unit> {
-        if (!_settings.value.isLoggedIn) {
-            return ApiResult.Error("未登录时请从详情页添加到本地书架")
-        }
-        val result = safeCall { apiService.favoriteComic(id) }
-        if (result is ApiResult.Success) {
-            _favoritesVersion.update { it + 1 }
-        }
-        return result
-    }
-
     override suspend fun toggleLike(id: Int): ApiResult<Unit> =
         safeCall { apiService.likeComic(id) }
 
-    override suspend fun login(username: String, password: String): ApiResult<Unit> =
+    override suspend fun login(username: String, password: String): ApiResult<Unit> = jmSessionLock.withLock {
+        if (_settings.value.isLoggedIn) return@withLock ApiResult.Error("请先退出当前 JM 账号")
+        val started = jmSession.value
         safeCall {
+            apiClient.clearCookies()
             when (val result = apiService.login(username, password)) {
                 is ApiResult.Success -> {
                     val user = result.data
+                    if (jmSession.value !== started || user.uid <= 0 || !apiClient.hasCookies()) {
+                        apiClient.clearCookies()
+                        return@safeCall ApiResult.Error("未能确认新的 JM 登录会话，请重试")
+                    }
+                    apiClient.sealCookies()
+                    if (jmSession.value !== started) {
+                        apiClient.clearCookies()
+                        return@safeCall ApiResult.Error("JM 登录已取消")
+                    }
+                    val session = JmSession(user.uid)
+                    localFavoriteStore.claimGuestFavorites(user.uid, user.username)
+                    if (!jmSession.compareAndSet(started, session)) {
+                        apiClient.clearCookies()
+                        return@safeCall ApiResult.Error("JM 登录已取消")
+                    }
                     persist {
                         it.copy(
                             isLoggedIn = true,
@@ -696,16 +759,22 @@ class JmComicRepository : ComicRepository {
                             ),
                         )
                     }
+                    _favoritesVersion.update { it + 1 }
                     ApiResult.Success(Unit)
                 }
                 is ApiResult.Error -> result
             }
         }
+    }
 
     override fun logout() {
-
-        repositoryScope.launch { apiClient.clearCookies() }
+        val ended = JmSession(null)
+        jmSession.value = ended
         persist { it.copy(isLoggedIn = false, username = "", userProfile = null, lastCheckInDate = "") }
+        _favoritesVersion.update { it + 1 }
+        repositoryScope.launch {
+            jmSessionLock.withLock { if (jmSession.value === ended) apiClient.clearCookies() }
+        }
     }
 
     override fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -758,5 +827,7 @@ class JmComicRepository : ComicRepository {
 
     private fun localProfileKey(): String =
         _settings.value.username.trim().ifBlank { "guest" }
+
+    private fun AppSettings.jmAccountId(): Int? = userProfile?.id?.takeIf { isLoggedIn && it > 0 }
 
 }

@@ -54,6 +54,8 @@ fun ComicCard(
     onLongClick: (() -> Unit)? = null,
     coverRatio: Float = 3f / 4f,
     viewMode: ManwaViewMode = ManwaViewMode.TitleAndCover,
+    onTitleLongClick: (() -> Unit)? = null,
+    titleLongClickLabel: String? = null,
 ) {
     var coverBounds by remember(comic.id) { mutableStateOf(Rect.Zero) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -64,16 +66,18 @@ fun ComicCard(
     )
 
     val cardShape = RoundedCornerShape(12.dp)
+    val openComic = { onClick(comic, coverBounds.takeIf { it.width > 0f && it.height > 0f }) }
     val clickableModifier = if (onLongClick != null) {
         Modifier.combinedClickable(
-            onClick = { onClick(comic, coverBounds.takeIf { it.width > 0f && it.height > 0f }) },
+            onClick = openComic,
             onLongClick = onLongClick,
         )
     } else {
-        Modifier.combinedClickable(
-            onClick = { onClick(comic, coverBounds.takeIf { it.width > 0f && it.height > 0f }) },
-        )
+        Modifier.combinedClickable(onClick = openComic)
     }
+    val titleGesture = if (onTitleLongClick != null) {
+        Modifier.combinedClickable(onClick = openComic, onLongClick = onTitleLongClick, onLongClickLabel = titleLongClickLabel)
+    } else Modifier
 
     val title = comic.name
     val author = comic.authorList.joinToString(",")
@@ -146,6 +150,7 @@ fun ComicCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = title,
+                    modifier = titleGesture,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,

@@ -55,6 +55,8 @@
     <string name="bookshelf_delete_group_confirm_format">Delete group “%1$s”? Comics won't be removed and stay in Favorites.</string>
     <string name="bookshelf_remove_favorites">Remove favorites</string>
     <string name="bookshelf_remove_selected_format">Remove %1$d selected comic(s) from favorites and all groups.</string>
+    <string name="bookshelf_copy_title">Copy comic title</string>
+    <string name="bookshelf_title_copied">Comic title copied</string>
     <string name="bookshelf_selected_count_format">Selected: %1$d</string>
     <string name="bookshelf_select_all">Select all</string>
     <string name="bookshelf_remove">Remove</string>
@@ -122,9 +124,6 @@
     <string name="detail_characters">Characters</string>
     <string name="detail_author">Author</string>
     <string name="detail_no_tags">No tags</string>
-    <string name="detail_related_articles">Related articles</string>
-    <string name="detail_related_comics">Related comics</string>
-    <string name="detail_no_related_articles">No related articles</string>
     <string name="detail_no_related_comics">No related comics</string>
     <string name="detail_view_format">View %1$s</string>
     <string name="detail_watch_format">Watch %1$s</string>
@@ -163,6 +162,9 @@
     <string name="login_username">Username</string>
     <string name="login_password">Password</string>
     <string name="login_button">Sign in</string>
+    <string name="login_register">Create an account</string>
+    <string name="login_register_title">Create a JMComic account</string>
+    <string name="login_register_hint">Follow the official site’s instructions to register and verify your account. Then return here to sign in.</string>
     <string name="login_later">Not now</string>
     <string name="login_empty_hint">Enter your username and password</string>
 
@@ -200,6 +202,8 @@
     <string name="reader_settings_title">Reader settings</string>
     <string name="reader_previous_chapter">Previous chapter</string>
     <string name="reader_next_chapter">Next chapter</string>
+    <string name="chapter_order_ascending">Ascending</string>
+    <string name="chapter_order_descending">Descending</string>
     <string name="reader_read_mode">Reading mode</string>
     <string name="reader_background">Background</string>
     <string name="reader_double_tap_zoom">Double-tap to zoom</string>
@@ -301,7 +305,19 @@
     <string name="palette_brown">Brown</string>
     <string name="palette_bluegray">Blue gray</string>
 
-    <string name="update_check_failed_hint">Check your network connection and try again</string>
+    <string name="update_check_failed_hint">GitHub releases could not be checked. Check your connection or try again later.</string>
+    <string name="update_server_status">The GitHub API returned HTTP %1$d. Try again later.</string>
+    <string name="update_rate_limited">GitHub is limiting anonymous requests. Try again later or visit Releases.</string>
+    <string name="update_no_stable_release">No stable GitHub release has been published</string>
+    <string name="update_no_compatible_asset">No stable release has an eligible Android ARM64 APK</string>
+    <string name="update_home_notice">Version %1$s is available. Check for updates under Profile.</string>
+    <string name="update_download_untrusted">The download redirected to an untrusted address. Nothing was sent to the installer.</string>
+    <string name="update_download_invalid_apk">The downloaded APK is incomplete or invalid.</string>
+    <string name="update_install_wrong_package">This APK belongs to a different app.</string>
+    <string name="update_install_not_newer">This APK does not have a higher version code than the installed app.</string>
+    <string name="update_install_wrong_signature">The APK signing certificates do not match the installed app.</string>
+    <string name="update_install_permission">Allow this app to install unknown apps in Android Settings, then try again. Android will still ask you to confirm.</string>
+    <string name="update_install_unavailable">The Android system installer could not be opened.</string>
 
     <string name="update_check_failed">Update check failed</string>
     <string name="update_retry">Check again</string>
@@ -373,7 +389,9 @@
     <string name="settings_export_done">Export finished</string>
     <string name="settings_export_failed">Export failed</string>
     <string name="settings_concurrent_downloads">Simultaneous downloads</string>
+    <string name="settings_images_per_chapter">Simultaneous images per chapter</string>
     <string name="settings_speed_limit">Speed limit</string>
+    <string name="settings_speed_unlimited">Unlimited</string>
     <string name="daily_streak_days">Signed in for %1$d consecutive days</string>
     <string name="daily_weekday_labels">MTWTFSS</string>
     <string name="daily_cycle_title">Current streak rewards</string>

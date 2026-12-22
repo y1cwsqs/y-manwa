@@ -3,6 +3,7 @@ package com.liar.jmcomicplus.data.local
 import app.cash.sqldelight.db.SqlDriver
 import com.liar.jmcomicplus.data.local.db.AppDatabase
 import com.liar.jmcomicplus.data.model.AppSettings
+import com.liar.jmcomicplus.data.model.withCurrentDownloadDefaults
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -17,7 +18,12 @@ class AppSettingsStorage(
         encodeDefaults = true
     }
 
-    fun load(): AppSettings = loadJson(KEY_SETTINGS) ?: AppSettings()
+    fun load(): AppSettings {
+        val stored = loadJson<AppSettings>(KEY_SETTINGS) ?: return AppSettings().withCurrentDownloadDefaults()
+        val migrated = stored.withCurrentDownloadDefaults()
+        if (stored != migrated) runCatching { save(migrated) }
+        return migrated
+    }
 
     fun save(value: AppSettings) {
         saveJson(KEY_SETTINGS, value)

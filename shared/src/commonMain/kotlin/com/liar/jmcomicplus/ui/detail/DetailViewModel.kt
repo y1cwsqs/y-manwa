@@ -56,11 +56,13 @@ class DetailViewModel(
         load()
 
         viewModelScope.launch {
-            repository.settings
-                .map { it.isLoggedIn }
-                .distinctUntilChanged()
+            combine(
+                repository.settings.map { it.isLoggedIn to it.userProfile?.id }.distinctUntilChanged(),
+                repository.favoritesVersion,
+            ) { (loggedIn, _), _ -> loggedIn }
                 .collect { loggedIn ->
-                    _uiState.update { it.copy(isLoggedIn = loggedIn) }
+                    val favorite = repository.isLocalFavorite(comicId)
+                    _uiState.update { it.copy(isLoggedIn = loggedIn, comic = it.comic?.copy(isFavorite = favorite)) }
                 }
         }
     }
@@ -72,7 +74,7 @@ class DetailViewModel(
                 val source = com.liar.jmcomicplus.data.network.ComicSources.forComicId(comicId)
                 when (val loaded = source.loadDetail(comicId)) {
                     is ApiResult.Success -> {
-                        val favorite = repository.loadLocalFavorites().any { it.id == comicId }
+                        val favorite = repository.isLocalFavorite(comicId)
                         ApiResult.Success(loaded.data.copy(isFavorite = favorite))
                     }
                     is ApiResult.Error -> loaded
@@ -89,7 +91,9 @@ class DetailViewModel(
                     } else {
                         loaded
                     }
-                    _uiState.update { it.copy(isLoading = false, isError = false, comic = merged) }
+                    _uiState.update {
+                        it.copy(isLoading = false, isError = false, comic = merged.copy(isFavorite = repository.isLocalFavorite(comicId)))
+                    }
                 }
                 is ApiResult.Error -> {
                     _uiState.update { it.copy(isLoading = false, isError = true, errorMsg = result.message) }
@@ -109,6 +113,14 @@ class DetailViewModel(
 
     fun bookshelfGroupIdsOfComic(comicId: Int): Set<Long> =
         repository.bookshelfGroupIdsOfComic(comicId)
+
+    val chapterCatalogDescending: StateFlow<Boolean> = repository.settings
+        .map { it.chapterCatalogDescending }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repository.settings.value.chapterCatalogDescending)
+
+    fun setChapterCatalogDescending(descending: Boolean) {
+        repository.updateSettings { it.copy(chapterCatalogDescending = descending) }
+    }
 
     val autoResumeReading: Boolean
         get() = repository.settings.value.autoResumeReading

@@ -1,0 +1,13 @@
+CREATE TABLE nicecat_comic_id (
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id BETWEEN 1 AND 99999999),
+    web_id TEXT NOT NULL UNIQUE
+);
+
+putWebId:
+INSERT OR IGNORE INTO nicecat_comic_id(web_id) VALUES (?);
+
+findId:
+SELECT id FROM nicecat_comic_id WHERE web_id = ?;
+
+findWebId:
+SELECT web_id FROM nicecat_comic_id WHERE id = ?;

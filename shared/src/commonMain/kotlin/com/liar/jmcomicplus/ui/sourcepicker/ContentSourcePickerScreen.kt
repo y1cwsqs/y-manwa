@@ -4,31 +4,33 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.RadioButtonChecked
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sort
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,25 +38,45 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.liar.jmcomicplus.data.network.ComicSources
+import com.liar.jmcomicplus.proxy.ProxyController
 import com.liar.jmcomicplus.ui.navigation.ContentSourceEntry
 import com.liar.jmcomicplus.ui.navigation.contentSourceEntries
 import com.liar.jmcomicplus.ui.navigation.contentSourceName
+import com.liar.jmcomicplus.ui.navigation.PICA_WEB_SOURCE
+import com.liar.jmcomicplus.ui.navigation.BAOZI_MANGA_SOURCE
+import com.liar.jmcomicplus.ui.navigation.isOfficialWebSource
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 
 /**
  * 各内容源的品牌主色（用于彩色圆角图标与选中态点缀）。
@@ -63,6 +85,12 @@ import com.liar.jmcomicplus.ui.navigation.contentSourceName
 fun sourceAccent(id: String): Color = when (id) {
     "manwa" -> Color(0xFF7C5CFC)     // 漫蛙 · 紫
     "manga18fx" -> Color(0xFF3B82F6) // Manga18FX · 蓝
+    ComicSources.WNACG -> Color(0xFFDD7421) // 绅士漫画 · 橙
+    ComicSources.NHENTAI -> Color(0xFFE43875)
+    ComicSources.NICECAT -> Color(0xFF2B8EBB)
+    ComicSources.NOYMANGA -> Color(0xFFAF621F)
+    PICA_WEB_SOURCE -> Color(0xFFCC5D97)
+    BAOZI_MANGA_SOURCE -> Color(0xFFB6652F)
     "mangaball" -> Color(0xFF8B5CF6) // MangaBall · 紫罗兰
     "jm18" -> Color(0xFFEF4444)      // 禁漫天堂 · 红
     "hipmh" -> Color(0xFF14B8A6)     // 嬉皮漫画 · 青
@@ -104,25 +132,14 @@ fun SourceIcon(
     }
 }
 
-/** 内容分组筛选：仅保留漫画分组（小说/动画已移除）。 */
-private enum class SourceFilter(val label: String) {
-    All("全部"), Comic("漫画");
-
-    fun matches(entry: ContentSourceEntry): Boolean = when (this) {
-        All -> true
-        Comic -> entry.group == "漫画内容"
-    }
-}
-
 /**
- * 「选择内容」全屏页：按分组（漫画内容 / 动画内容）列出当前项目已接入的内容源，
- * 单选一个源后点击「进入漫画」确认。视觉还原设计稿的卡片式分组、胶囊分段筛选、
- * 单选圆圈与底部渐变主按钮。
+ * 双列内容源选择器。默认按自定义顺序显示；名称排序与搜索不改写该顺序。
  *
  * @param currentSourceId 当前已选源 id（来自 AppSettings.activeSource），为空表示未选。
  * @param onConfirm 点击「进入漫画」时回传选中的源 id。
  * @param onDismiss 作为弹层/二级页打开时提供返回；为 null 则作为根页面不显示返回键。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ContentSourcePickerScreen(
     currentSourceId: String? = null,
@@ -130,29 +147,43 @@ fun ContentSourcePickerScreen(
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     usage: Map<String, Long> = emptyMap(),
+    onChooseProxyNode: (() -> Unit)? = null,
+    sourceOrder: List<String> = emptyList(),
+    onSourceOrderChange: (List<String>) -> Unit = {},
 ) {
     var selectedId by remember { mutableStateOf(currentSourceId) }
-    var filter by remember { mutableStateOf(SourceFilter.All) }
     var sortByName by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showLineSheet by remember { mutableStateOf(false) }
 
-    val entries = remember(filter, sortByName, searchQuery) {
-        contentSourceEntries
-            .filter { filter.matches(it) }
-            .filter { it.name.contains(searchQuery, true) || it.domain.contains(searchQuery, true) }
+    // Let the Manwa sheet handle Back first. Otherwise use the same destination as the header arrow.
+    BackHandler(enabled = !showLineSheet && onDismiss != null) { onDismiss?.invoke() }
+
+    fun confirmSource(id: String) {
+        if (contentSourceEntries.none { it.id == id && it.available }) return
+        if (id == ComicSources.WNACG) {
+            val proxy = ProxyController.state.value
+            if (proxy.supported && !proxy.enabled && !proxy.busy) ProxyController.setEnabled(true)
+        }
+        onConfirm(id)
+    }
+
+    val order = remember(sourceOrder) { restoreSourceOrder(contentSourceEntries.map { it.id }, sourceOrder) }
+    val entries = remember(order, sortByName, searchQuery) {
+        val byId = contentSourceEntries.associateBy { it.id }
+        order.mapNotNull(byId::get)
+            .filter { it.name.contains(searchQuery.trim(), true) || it.domain.contains(searchQuery.trim(), true) }
             .let { if (sortByName) it.sortedBy { e -> e.name } else it }
     }
-    val groups = entries.groupBy { it.group }
+    val canReorder = !sortByName && searchQuery.isBlank() && !showLineSheet
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(wallpaperPageColor(MaterialTheme.colorScheme.background))
+            .safeDrawingPadding(),
     ) {
-        val isWide = maxWidth > 600.dp
-
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -172,40 +203,30 @@ fun ContentSourcePickerScreen(
                 onToggleSort = { sortByName = !sortByName },
             )
 
-            GroupFilterBar(filter = filter, onSelect = { filter = it })
-
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                groups.forEach { (groupName, list) ->
-                    item(key = groupName) {
-                        SourceGroupCard(
-                            groupName = groupName,
-                            entries = list,
-                            selectedId = selectedId,
-                            onSelect = { id ->
-                                selectedId = id
-                                // 点漫蛙：先弹线路选择层，确认线路后再进入
-                                if (id == "manwa") showLineSheet = true
-                            },
-                            usage = usage,
-                        )
-                    }
-                }
-            }
+            SourceGrid(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+                entries = entries,
+                selectedId = selectedId,
+                usage = usage,
+                canReorder = canReorder,
+                onMove = { from, to ->
+                    val next = moveSource(order, from, to)
+                    if (next != order) onSourceOrderChange(next)
+                },
+                onSelect = { id ->
+                    selectedId = id
+                    if (id == ComicSources.MANWA) showLineSheet = true
+                    else if (isOfficialWebSource(id) || id in setOf(ComicSources.MANGA18FX, ComicSources.WNACG,
+                            ComicSources.NHENTAI, ComicSources.NICECAT, ComicSources.NOYMANGA)) confirmSource(id)
+                },
+            )
 
             ConfirmBar(
                 selectedName = selectedId?.let(::contentSourceName),
                 onConfirm = {
-                    // 漫蛙必须先确认线路；其他源直接进入
-                    if (selectedId == "manwa") {
-                        showLineSheet = true
-                    } else {
-                        selectedId?.let(onConfirm)
+                    when (selectedId) {
+                        "manwa" -> showLineSheet = true
+                        else -> selectedId?.let(::confirmSource)
                     }
                 },
             )
@@ -219,6 +240,7 @@ fun ContentSourcePickerScreen(
                 showLineSheet = false
                 onConfirm("manwa")
             },
+            onChooseProxyNode = onChooseProxyNode,
         )
     }
 }
@@ -274,7 +296,7 @@ private fun PickerHeader(
         ) {
             ActionChip(
                 icon = Icons.Outlined.Sort,
-                label = if (sortByName) "名称排序" else "排序",
+                label = if (sortByName) "名称排序" else "自定义排序",
                 active = sortByName,
                 onClick = onToggleSort,
             )
@@ -332,169 +354,173 @@ private fun ActionChip(
     }
 }
 
-@Composable
-private fun GroupFilterBar(
-    filter: SourceFilter,
-    onSelect: (SourceFilter) -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf(SourceFilter.All, SourceFilter.Comic).forEach { f ->
-                val selected = f == filter
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSelect(f) },
-                ) {
-                    Text(
-                        text = f.label,
-                        textAlign = TextAlign.Center,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                    )
-                }
-            }
-        }
-    }
+private data class SourceDrag(val source: String, val position: Offset, val target: String?)
+
+private fun LazyGridLayoutInfo.sourceAt(position: Offset): String? {
+    if (position.x < 0 || position.x >= viewportSize.width || position.y < 0 || position.y >= viewportSize.height) return null
+    return visibleItemsInfo.firstOrNull { item ->
+        position.x >= item.offset.x && position.x < item.offset.x + item.size.width &&
+            position.y >= item.offset.y && position.y < item.offset.y + item.size.height
+    }?.key as? String
 }
 
 @Composable
-fun SourceGroupCard(
-    groupName: String,
+private fun SourceGrid(
     entries: List<ContentSourceEntry>,
     selectedId: String?,
     onSelect: (String) -> Unit,
-    usage: Map<String, Long> = emptyMap(),
+    usage: Map<String, Long>,
+    canReorder: Boolean,
+    onMove: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = groupName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "共 ${entries.size} 个源",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    Icons.Filled.FilterList,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    Icons.Filled.KeyboardArrowDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val grid = rememberLazyGridState()
+    var drag by remember(canReorder) { mutableStateOf<SourceDrag?>(null) }
+    val latestMove by rememberUpdatedState(onMove)
+    val haptics = LocalHapticFeedback.current
+    val edge = with(LocalDensity.current) { 44.dp.toPx() }
+    val maxStep = with(LocalDensity.current) { 11.dp.toPx() }
+
+    // Keep destinations below the fold reachable without releasing the long-press drag.
+    LaunchedEffect(drag?.source, grid) {
+        while (drag != null) {
+            withFrameNanos { }
+            val current = drag ?: break
+            val viewport = grid.layoutInfo.viewportSize
+            if (viewport.height == 0 || current.position.x !in 0f..viewport.width.toFloat()) continue
+            val distance = when {
+                current.position.y < edge -> current.position.y - edge
+                current.position.y > viewport.height - edge -> current.position.y - (viewport.height - edge)
+                else -> 0f
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-            entries.forEachIndexed { index, entry ->
-                SourceRow(
-                    entry = entry,
-                    selected = entry.id == selectedId,
-                    onClick = { onSelect(entry.id) },
-                    usageSeconds = usage[entry.id] ?: 0L,
-                )
-                if (index != entries.lastIndex) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(start = 76.dp),
-                    )
-                }
+            val step = (distance / edge).coerceIn(-1f, 1f) * maxStep
+            if (step != 0f && grid.scrollBy(step) != 0f) {
+                val latest = drag ?: break
+                drag = latest.copy(target = grid.layoutInfo.sourceAt(latest.position))
             }
         }
     }
-}
 
-@Composable
-fun SourceRow(
-    entry: ContentSourceEntry,
-    selected: Boolean,
-    onClick: () -> Unit,
-    usageSeconds: Long = 0L,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                } else {
-                    Color.Transparent
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SourceIcon(glyph = sourceGlyph(entry.id, entry.name), accent = sourceAccent(entry.id))
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = entry.name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = if (entry.available) "已接入 · 可用" else "即将上线",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (entry.available) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
+    Column(modifier) {
+        val movingName = drag?.let { contentSourceName(it.source) }
         Text(
-            text = formatUsageDuration(usageSeconds),
+            text = when {
+                movingName != null -> "移动 $movingName，松手放置"
+                canReorder -> "${entries.size} 个漫画源 · 长按卡片拖动排序"
+                else -> "${entries.size} 个漫画源 · 自定义排序下可拖动"
+            },
+            modifier = Modifier.padding(bottom = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.width(12.dp))
-        Icon(
-            imageVector = if (selected) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
-            contentDescription = if (selected) "已选择" else "未选择",
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-        )
+        if (entries.isEmpty()) Text("没有匹配的漫画源", style = MaterialTheme.typography.bodyMedium)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            state = grid,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize().then(if (!canReorder) Modifier else Modifier.pointerInput(grid, haptics) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { point ->
+                        grid.layoutInfo.sourceAt(point)?.let { id ->
+                            drag = SourceDrag(id, point, id)
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        drag?.let { current ->
+                            change.consume()
+                            drag = current.copy(position = change.position, target = grid.layoutInfo.sourceAt(change.position))
+                        }
+                    },
+                    onDragEnd = {
+                        val completed = drag
+                        drag = null
+                        completed?.target?.let { latestMove(completed.source, it) }
+                    },
+                    onDragCancel = { drag = null },
+                )
+            }),
+        ) {
+            itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
+                val actions = if (!canReorder) emptyList() else buildList {
+                    entries.getOrNull(index - 1)?.let { previous ->
+                        add(CustomAccessibilityAction("前移一位") { latestMove(entry.id, previous.id); true })
+                    }
+                    entries.getOrNull(index + 1)?.let { next ->
+                        add(CustomAccessibilityAction("后移一位") { latestMove(entry.id, next.id); true })
+                    }
+                }
+                SourceTile(
+                    entry = entry,
+                    selected = entry.id == selectedId,
+                    dragging = drag?.source == entry.id,
+                    target = drag?.target == entry.id,
+                    usageSeconds = usage[entry.id] ?: 0L,
+                    onClick = { onSelect(entry.id) },
+                    modifier = Modifier.animateItem().semantics { customActions = actions },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceTile(
+    entry: ContentSourceEntry,
+    selected: Boolean,
+    dragging: Boolean,
+    target: Boolean,
+    usageSeconds: Long,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth().clickable(enabled = entry.available, role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (target) 2.dp else 1.dp,
+            if (target || dragging || selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        color = if (target || selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 108.dp).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SourceIcon(glyph = sourceGlyph(entry.id, entry.name), accent = sourceAccent(entry.id), size = 28.dp)
+                Text(
+                    text = entry.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selected) Icon(Icons.Filled.Check, contentDescription = "已选择", modifier = Modifier.size(14.dp))
+            }
+            Text(
+                text = when {
+                    entry.id == ComicSources.NICECAT -> "原生目录 · 官网阅读"
+                    entry.id == BAOZI_MANGA_SOURCE -> "官网阅读 · 直连"
+                    entry.webOnly -> "官网阅读"
+                    entry.available -> "可用"
+                    else -> "即将上线"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (entry.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formatUsageDuration(usageSeconds),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -32,12 +32,19 @@ dist/
 *.keystore
 *.jks
 *.p12
+*.pfx
+*.pem
+*.key
+*.kdbx
 keystore.properties
 signing.properties
 .env
 .env.*
+local-proxy-subscription.txt
+/androidApp/src/**/jniLibs/**/*.so
+/androidApp/src/main/assets/licenses/mihomo.*.txt
+/release-apk/
 
 # 日志与临时文件
 *.log
 *.hprof
-

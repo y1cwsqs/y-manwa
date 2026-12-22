@@ -6,9 +6,13 @@ sealed interface UpdateState {
 
     data object Checking : UpdateState
 
-    data class Available(val release: ReleaseInfo) : UpdateState
+    data class Available(val release: ReleaseInfo, val automatic: Boolean) : UpdateState
 
     data object UpToDate : UpdateState
 
-    data object Failed : UpdateState
+    data object NoStableRelease : UpdateState
+
+    data object NoCompatibleAsset : UpdateState
+
+    data class Failed(val httpStatus: Int? = null, val rateLimited: Boolean = false) : UpdateState
 }

@@ -16,8 +16,7 @@ DELETE FROM settings WHERE `key` = ?;
 selectAll:
 SELECT `key`, value FROM settings;
 
--- 本地书架:未登录时的收藏(与登录后的服务端收藏数据隔离)。
--- profile 为用户名,未登录为 "guest"。
+-- 本地书架：非禁漫源使用设备收藏；禁漫按未登录/账号分别保存。
 CREATE TABLE local_favorites (
     profile TEXT NOT NULL,
     comic_id INTEGER NOT NULL,
@@ -32,7 +31,10 @@ selectFavoritesByProfile:
 SELECT comic_id AS comicId, name, author_list AS authorList, cover_url AS coverUrl, created_at AS createdAt
 FROM local_favorites
 WHERE profile = ?
-ORDER BY created_at DESC;
+ORDER BY created_at DESC, comic_id DESC;
+
+selectFavoriteAddedAt:
+SELECT created_at FROM local_favorites WHERE profile = ? AND comic_id = ?;
 
 insertFavorite:
 INSERT OR REPLACE INTO local_favorites(profile, comic_id, name, author_list, cover_url, created_at)
@@ -43,6 +45,30 @@ DELETE FROM local_favorites WHERE profile = ? AND comic_id = ?;
 
 deleteAllFavoritesByProfile:
 DELETE FROM local_favorites WHERE profile = ?;
+
+-- 记录确切的目标收藏状态，按登录账号分队列，确认远端已达到目标后才清除。
+CREATE TABLE jm_favorite_intent (
+    account_id INTEGER NOT NULL,
+    comic_id INTEGER NOT NULL,
+    favorite INTEGER NOT NULL,
+    confirmed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, comic_id)
+);
+
+selectJmFavoriteIntents:
+SELECT comic_id AS comicId, favorite, confirmed FROM jm_favorite_intent WHERE account_id = ? ORDER BY comic_id;
+
+selectJmFavoriteIntent:
+SELECT favorite FROM jm_favorite_intent WHERE account_id = ? AND comic_id = ?;
+
+upsertJmFavoriteIntent:
+INSERT OR REPLACE INTO jm_favorite_intent(account_id, comic_id, favorite) VALUES (?, ?, ?);
+
+confirmJmFavoriteIntentIfMatches:
+UPDATE jm_favorite_intent SET confirmed = 1 WHERE account_id = ? AND comic_id = ? AND favorite = ?;
+
+deleteConfirmedJmFavoriteIntent:
+DELETE FROM jm_favorite_intent WHERE account_id = ? AND comic_id = ? AND favorite = ? AND confirmed = 1;
 
 -- 书架分组(本地;“已收藏”是虚拟分组,不落地存储)。
 CREATE TABLE bookshelf_group (

@@ -1,57 +1,111 @@
-name: Release APK
+name: Publish Android update
 
-# 触发：推送 v 开头的 tag（如 v1.0.1）
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version in AppMeta (for example 1.0.2, no v prefix)'
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: android-public-release
+  cancel-in-progress: false
 
 jobs:
-  build-and-release:
+  publish:
+    if: github.repository == 'y1cwsqs/y-manwa' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: android-release
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Check out main and release history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          distribution: temurin
-          java-version: '17'
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build release APK
-        run: ./gradlew :androidApp:assembleRelease --no-daemon
-
-      - name: Locate APK
-        id: apk
-        run: |
-          APK=$(find androidApp/build/outputs/apk -name "*.apk" | head -1)
-          echo "path=$APK" >> $GITHUB_OUTPUT
-          echo "name=$(basename $APK)" >> $GITHUB_OUTPUT
-
-      - name: Read version from AppMeta
-        id: ver
-        run: |
-          V=$(grep -oP 'APP_VERSION = "\K[^"]+' shared/src/commonMain/kotlin/com/liar/jmcomicplus/AppMeta.kt)
-          echo "version=$V" >> $GITHUB_OUTPUT
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.ver.outputs.version }}
-          files: ${{ steps.apk.outputs.path }}
-          generate_release_notes: true
-          draft: false
-          prerelease: false
+      - name: Validate version and public source tree
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/release_guard.py --tracked
+          python3 tools/release_guard.py --version "$VERSION" --history
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            echo 'Tag already exists; use a new version.' >&2
+            exit 1
+          fi
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo 'Release already exists.' >&2
+            exit 1
+          fi
+
+      - name: Set up the Android SDK and Java 21
+        run: |
+          set -euo pipefail
+          test -x "$JAVA_HOME_21_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          # `yes` may see a closed pipe; require sdkmanager itself to succeed.
+          (set +o pipefail; yes | "$sdkmanager" --licenses >/dev/null)
+          "$sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
+
+      - name: Fetch the pinned official proxy core and its corresponding source
+        run: |
+          set -euo pipefail
+          python3 -B tools/fetch_public_core.py
+          python3 -B tools/fetch_public_core.py --verify
+
+      - name: Build with the dedicated distribution key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.Y_MANWA_KEYSTORE_BASE64 }}
+          Y_MANWA_STORE_PASSWORD: ${{ secrets.Y_MANWA_STORE_PASSWORD }}
+          Y_MANWA_KEY_ALIAS: ${{ secrets.Y_MANWA_KEY_ALIAS }}
+          Y_MANWA_KEY_PASSWORD: ${{ secrets.Y_MANWA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing distribution keystore}"
+          : "${Y_MANWA_STORE_PASSWORD:?Missing distribution store password}"
+          : "${Y_MANWA_KEY_ALIAS:?Missing distribution alias}"
+          : "${Y_MANWA_KEY_PASSWORD:?Missing distribution key password}"
+          umask 077
+          keydir=$(mktemp -d "$RUNNER_TEMP/y-manwa-sign.XXXXXXXX")
+          trap 'rm -f -- "$keydir/distribution.jks"; rmdir -- "$keydir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keydir/distribution.jks"
+          unset KEYSTORE_BASE64
+          export Y_MANWA_KEYSTORE="$keydir/distribution.jks"
+          bash ./gradlew :androidApp:assembleRelease --no-daemon --console=plain
+
+      - name: Verify the package and its signer
+        env:
+          VERSION: ${{ inputs.version }}
+          EXPECTED_CERT: ${{ vars.Y_MANWA_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apk=androidApp/build/outputs/apk/release/androidApp-release.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test -s "$apk"
+          [[ "$EXPECTED_CERT" =~ ^[A-Fa-f0-9]{64}$ ]]
+          signer=$("$tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #.* certificate SHA-256 digest: //p')
+          test "${signer,,}" = "${EXPECTED_CERT,,}"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/y-manwa-badging.txt"
+          python3 tools/release_guard.py --version "$VERSION" --apk "$apk" --badging "$RUNNER_TEMP/y-manwa-badging.txt"
+          cp -- "$apk" "$RUNNER_TEMP/android.arm64.apk"
+
+      - name: Publish the verified stable update
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Create a draft first; clients cannot see it before the verified APK finishes uploading.
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Y生漫画 v$VERSION" --generate-notes --draft
+          gh release upload "v$VERSION" "$RUNNER_TEMP/android.arm64.apk" release-apk/third-party/*
+          gh release edit "v$VERSION" --draft=false --latest

@@ -3,6 +3,6 @@ package com.liar.jmcomicplus.data.update
 actual fun supportsApkInstall(): Boolean = false
 
 actual suspend fun performApkUpdate(
-    downloadUrl: String,
+    release: ReleaseInfo,
     onProgress: (Float?) -> Unit,
-): ApkUpdateResult = ApkUpdateResult.Failed()
+): ApkUpdateResult = ApkUpdateResult.Failed(ApkUpdateFailure.NO_INSTALLER)

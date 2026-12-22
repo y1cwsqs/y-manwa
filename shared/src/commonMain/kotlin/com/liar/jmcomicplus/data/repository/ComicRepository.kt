@@ -70,9 +70,11 @@ interface ComicRepository {
 
     suspend fun checkIn(dailyId: Int): ApiResult<String>
 
-    fun loadLocalFavorites(): List<JmComic>
+    fun loadLocalFavorites(sourceId: String): List<JmComic>
 
-    fun toggleLocalFavorite(comic: JmComic)
+    fun isLocalFavorite(comicId: Int): Boolean
+
+    suspend fun refreshBookshelfFavorites(): ApiResult<Unit>
 
     fun loadBookshelfGroups(): List<BookshelfGroup>
 
@@ -173,8 +175,6 @@ interface ComicRepository {
     suspend fun loadComments(comicId: Int, page: Int): ApiResult<CommentPage>
 
     suspend fun postComment(comicId: Int, content: String, replyCommentId: Int? = null): ApiResult<Unit>
-
-    suspend fun toggleFavorite(id: Int): ApiResult<Unit>
 
     suspend fun toggleLike(id: Int): ApiResult<Unit>
 

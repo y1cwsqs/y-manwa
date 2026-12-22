@@ -3,6 +3,12 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+val releaseCredentials = listOf(
+    "Y_MANWA_KEYSTORE", "Y_MANWA_STORE_PASSWORD", "Y_MANWA_KEY_ALIAS", "Y_MANWA_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it).orNull?.takeIf(String::isNotBlank) }
+val hasReleaseCredentials = releaseCredentials.values.all { it != null }
+check(hasReleaseCredentials || releaseCredentials.values.all { it == null }) { "Incomplete Android release signing configuration" }
+
 dependencies {
     implementation(project(":shared"))
 
@@ -40,6 +46,16 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
+        if (hasReleaseCredentials) create("distribution") {
+            storeFile = file(releaseCredentials.getValue("Y_MANWA_KEYSTORE")!!)
+            require(storeFile?.isFile == true) { "Release keystore is not available" }
+            storePassword = releaseCredentials.getValue("Y_MANWA_STORE_PASSWORD")
+            keyAlias = releaseCredentials.getValue("Y_MANWA_KEY_ALIAS")
+            keyPassword = releaseCredentials.getValue("Y_MANWA_KEY_PASSWORD")
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
     packaging {
         jniLibs {
@@ -47,14 +63,11 @@ android {
             // 完整重建时 strip libmihomo.so(64MB) 会卡死，debug 构建直接保留全部符号跳过 strip
             keepDebugSymbols += "**"
         }
-        resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        }
     }
     buildTypes {
         release {
-            // 用 debug 签名，保证 CI 产出的 APK 可直接安装（Gradle 会自动生成 debug keystore）。
-            signingConfig = signingConfigs.getByName("debug")
+            // Local release builds are unsigned unless the dedicated distribution key is configured.
+            signingConfig = signingConfigs.findByName("distribution")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

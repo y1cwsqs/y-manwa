@@ -39,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liar.jmcomicplus.data.network.appVersion
+import com.liar.jmcomicplus.data.update.ApkUpdateFailure
 import com.liar.jmcomicplus.data.update.ReleaseInfo
+import com.liar.jmcomicplus.data.update.UpdateConstants
 import com.liar.jmcomicplus.data.update.UpdateState
 import com.liar.jmcomicplus.generated.resources.Res
 import com.liar.jmcomicplus.generated.resources.update_available_title
@@ -48,15 +50,26 @@ import com.liar.jmcomicplus.generated.resources.update_check_failed_hint
 import com.liar.jmcomicplus.generated.resources.update_checking
 import com.liar.jmcomicplus.generated.resources.update_download_failed
 import com.liar.jmcomicplus.generated.resources.update_download_failed_status
+import com.liar.jmcomicplus.generated.resources.update_download_invalid_apk
 import com.liar.jmcomicplus.generated.resources.update_download_percent
+import com.liar.jmcomicplus.generated.resources.update_download_untrusted
 import com.liar.jmcomicplus.generated.resources.update_downloading
 import com.liar.jmcomicplus.generated.resources.update_failed_title
+import com.liar.jmcomicplus.generated.resources.update_install_not_newer
+import com.liar.jmcomicplus.generated.resources.update_install_permission
+import com.liar.jmcomicplus.generated.resources.update_install_unavailable
+import com.liar.jmcomicplus.generated.resources.update_install_wrong_package
+import com.liar.jmcomicplus.generated.resources.update_install_wrong_signature
 import com.liar.jmcomicplus.generated.resources.update_later
+import com.liar.jmcomicplus.generated.resources.update_no_compatible_asset
+import com.liar.jmcomicplus.generated.resources.update_no_stable_release
 import com.liar.jmcomicplus.generated.resources.update_notes
 import com.liar.jmcomicplus.generated.resources.update_notes_empty
 import com.liar.jmcomicplus.generated.resources.update_ok
 import com.liar.jmcomicplus.generated.resources.update_open_github
+import com.liar.jmcomicplus.generated.resources.update_rate_limited
 import com.liar.jmcomicplus.generated.resources.update_retry
+import com.liar.jmcomicplus.generated.resources.update_server_status
 import com.liar.jmcomicplus.generated.resources.update_start
 import com.liar.jmcomicplus.generated.resources.update_up_to_date
 import com.liar.jmcomicplus.generated.resources.update_version_format
@@ -73,28 +86,41 @@ fun UpdateScreen(
     val updateState by viewModel.state.collectAsStateWithLifecycle()
     val download by viewModel.download.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
+    val openReleases = { uriHandler.openUri(UpdateConstants.RELEASES_PAGE_URL) }
 
     when (val state = updateState) {
         is UpdateState.Available -> UpdateAvailableContent(
             release = state.release,
             onOpenGithub = { uriHandler.openUri(state.release.releaseUrl) },
-            onStartUpdate = {
-                if (viewModel.canDownloadAndInstall) {
-                    viewModel.startDownload()
-                } else {
-                    uriHandler.openUri(state.release.releaseUrl)
-                }
-            },
+            onStartUpdate = if (viewModel.canDownloadAndInstall) viewModel::startDownload else null,
             onDismiss = onDismiss,
         )
 
         is UpdateState.Failed -> StatusPane(
             icon = Icons.Outlined.CloudOff,
             title = stringResource(Res.string.update_check_failed),
-            message = stringResource(Res.string.update_check_failed_hint),
+            message = when {
+                state.rateLimited -> stringResource(Res.string.update_rate_limited)
+                state.httpStatus != null -> stringResource(Res.string.update_server_status, state.httpStatus)
+                else -> stringResource(Res.string.update_check_failed_hint)
+            },
             actionText = stringResource(Res.string.update_retry),
             onAction = viewModel::retryCheck,
             onDismiss = onDismiss,
+            onOpenGithub = openReleases,
+        )
+
+        UpdateState.NoStableRelease, UpdateState.NoCompatibleAsset -> StatusPane(
+            icon = Icons.Outlined.SystemUpdate,
+            title = stringResource(
+                if (state == UpdateState.NoStableRelease) Res.string.update_no_stable_release
+                else Res.string.update_no_compatible_asset,
+            ),
+            message = stringResource(Res.string.update_version_format, appVersion()),
+            actionText = stringResource(Res.string.update_retry),
+            onAction = viewModel::retryCheck,
+            onDismiss = onDismiss,
+            onOpenGithub = openReleases,
         )
 
         UpdateState.UpToDate -> StatusPane(
@@ -116,10 +142,17 @@ fun UpdateScreen(
             title = { Text(stringResource(Res.string.update_failed_title)) },
             text = {
                 Text(
-                    if (state.httpStatus != null) {
-                        stringResource(Res.string.update_download_failed_status, state.httpStatus)
-                    } else {
-                        stringResource(Res.string.update_download_failed)
+                    when (state.error.reason) {
+                        ApkUpdateFailure.DOWNLOAD -> state.error.httpStatus?.let {
+                            stringResource(Res.string.update_download_failed_status, it)
+                        } ?: stringResource(Res.string.update_download_failed)
+                        ApkUpdateFailure.UNTRUSTED_SOURCE -> stringResource(Res.string.update_download_untrusted)
+                        ApkUpdateFailure.INVALID_APK -> stringResource(Res.string.update_download_invalid_apk)
+                        ApkUpdateFailure.WRONG_PACKAGE -> stringResource(Res.string.update_install_wrong_package)
+                        ApkUpdateFailure.NOT_NEWER -> stringResource(Res.string.update_install_not_newer)
+                        ApkUpdateFailure.WRONG_SIGNATURE -> stringResource(Res.string.update_install_wrong_signature)
+                        ApkUpdateFailure.INSTALL_PERMISSION -> stringResource(Res.string.update_install_permission)
+                        ApkUpdateFailure.NO_INSTALLER -> stringResource(Res.string.update_install_unavailable)
                     },
                 )
             },
@@ -138,7 +171,7 @@ fun UpdateScreen(
 private fun UpdateAvailableContent(
     release: ReleaseInfo,
     onOpenGithub: () -> Unit,
-    onStartUpdate: () -> Unit,
+    onStartUpdate: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
@@ -213,20 +246,22 @@ private fun UpdateAvailableContent(
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(Res.string.update_open_github))
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        Button(
-            onClick = onStartUpdate,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Download,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(Res.string.update_start))
+        if (onStartUpdate != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onStartUpdate,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(Res.string.update_start))
+            }
         }
         Spacer(modifier = Modifier.height(4.dp))
         TextButton(onClick = onDismiss) { Text(stringResource(Res.string.update_later)) }
@@ -241,6 +276,7 @@ private fun StatusPane(
     actionText: String?,
     onAction: (() -> Unit)?,
     onDismiss: () -> Unit,
+    onOpenGithub: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -272,6 +308,9 @@ private fun StatusPane(
         if (actionText != null && onAction != null) {
             Spacer(modifier = Modifier.height(24.dp))
             Button(onClick = onAction) { Text(actionText) }
+        }
+        if (onOpenGithub != null) {
+            TextButton(onClick = onOpenGithub) { Text(stringResource(Res.string.update_open_github)) }
         }
         Spacer(modifier = Modifier.height(8.dp))
         TextButton(onClick = onDismiss) { Text(stringResource(Res.string.update_later)) }

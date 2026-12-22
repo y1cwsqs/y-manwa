@@ -19,8 +19,14 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import com.liar.jmcomicplus.data.model.JmComic
+import com.liar.jmcomicplus.data.network.ComicSources
+import com.liar.jmcomicplus.data.network.nhentai.nhentaiGalleryId
+import com.liar.jmcomicplus.data.network.wnacg.WnacgApi
+import com.liar.jmcomicplus.data.network.wnacg.wnacgAlbumId
 
 @Composable
 fun ComicCover(
@@ -31,17 +37,7 @@ fun ComicCover(
 ) {
     val coverUrl = comic.coverUrl
 
-    val platformContext = LocalPlatformContext.current
-    val imageRequest = if (requestSize != null && coverUrl.isNotBlank()) {
-        remember(coverUrl, requestSize, platformContext) {
-            ImageRequest.Builder(platformContext)
-                .data(coverUrl)
-                .size(requestSize.width, requestSize.height)
-                .build()
-        }
-    } else {
-        null
-    }
+    val imageRequest = comicCoverModel(comic, requestSize)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -53,7 +49,7 @@ fun ComicCover(
             CoverLoadingIndicator()
         } else {
             SubcomposeAsyncImage(
-                model = imageRequest ?: coverUrl,
+                model = imageRequest,
                 contentDescription = comic.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -61,6 +57,48 @@ fun ComicCover(
                 error = { CoverLoadingIndicator() },
             )
         }
+    }
+}
+
+@Composable
+internal fun comicCoverModel(comic: JmComic, requestSize: IntSize? = null): Any {
+    val url = comic.coverUrl
+    val isWnacg = wnacgAlbumId(comic.id.toLong()) != null
+    val isNhentai = nhentaiGalleryId(comic.id.toLong()) != null
+    val sourceKey = ComicSources.keyForComicId(comic.id)
+    val hasDedicatedFetcher = isNhentai || sourceKey == ComicSources.MANGA18FX || sourceKey == ComicSources.NICECAT || sourceKey == ComicSources.NOYMANGA
+    if (url.isBlank() || (!isWnacg && !hasDedicatedFetcher && requestSize == null)) return url
+    val context = LocalPlatformContext.current
+    return remember(url, requestSize, sourceKey, context) {
+        ImageRequest.Builder(context).data(url).apply {
+            if (requestSize != null) size(requestSize.width, requestSize.height)
+            if (isNhentai) {
+                data(NhentaiCoverRef(url))
+                memoryCacheKey("nhentai-cover:$url")
+                fetcherFactory(NhentaiCoverFetcher, NhentaiCoverRef::class)
+            }
+            if (sourceKey == ComicSources.MANGA18FX) {
+                data(Manga18fxCoverRef(url))
+                memoryCacheKey("manga18fx-cover:$url")
+                fetcherFactory(Manga18fxCoverFetcher, Manga18fxCoverRef::class)
+            }
+            if (sourceKey == ComicSources.NICECAT) {
+                data(NiceCatCoverRef(url))
+                memoryCacheKey("nicecat-cover:$url")
+                fetcherFactory(NiceCatCoverFetcher, NiceCatCoverRef::class)
+            }
+            if (sourceKey == ComicSources.NOYMANGA) {
+                data(NoyMangaCoverRef(url))
+                memoryCacheKey("noymanga-cover:$url")
+                fetcherFactory(NoyMangaCoverFetcher, NoyMangaCoverRef::class)
+            }
+            if (isWnacg) httpHeaders(
+                NetworkHeaders.Builder()
+                    .set("Referer", WnacgApi.imageReferer)
+                    .set("User-Agent", WnacgApi.USER_AGENT)
+                    .build(),
+            )
+        }.build()
     }
 }
 

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.ListAlt
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Numbers
 import androidx.compose.material.icons.outlined.Settings
@@ -99,6 +100,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liar.jmcomicplus.data.model.ComicChapter
+import com.liar.jmcomicplus.generated.resources.detail_chapters
 import com.liar.jmcomicplus.data.model.ReadMode
 import com.liar.jmcomicplus.data.model.ReaderTheme
 import com.liar.jmcomicplus.data.network.ApiResult
@@ -193,6 +195,7 @@ fun ReaderScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var barsVisible by rememberSaveable { mutableStateOf(true) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showChapterCatalog by rememberSaveable { mutableStateOf(false) }
     var currentPage by remember { mutableIntStateOf(0) }
     var isSeekingPage by remember { mutableStateOf(false) }
     var targetJump by remember { mutableStateOf<Pair<Long, Int>?>(null) }
@@ -402,6 +405,11 @@ fun ReaderScreen(
                         )
                     }
                 },
+                actions = {
+                    IconButton(enabled = uiState.chapters.isNotEmpty(), onClick = { showChapterCatalog = true }) {
+                        Icon(Icons.Outlined.ListAlt, contentDescription = stringResource(Res.string.detail_chapters))
+                    }
+                },
                 drawStroke = false,
             )
         }
@@ -442,6 +450,20 @@ fun ReaderScreen(
                 readerFullscreen = uiState.readerFullscreen,
                 onToggleFullscreen = { viewModel.setReaderFullscreen(!uiState.readerFullscreen) },
                 onOpenSettings = { showSettings = true },
+            )
+        }
+
+        if (showChapterCatalog && uiState.chapters.isNotEmpty()) {
+            ReaderChapterCatalog(
+                chapters = uiState.chapters,
+                currentChapterId = uiState.currentChapter?.id,
+                descending = uiState.chapterCatalogDescending,
+                onOrderChange = viewModel::setChapterCatalogDescending,
+                onChapterClick = { chapter ->
+                    showChapterCatalog = false
+                    if (chapter.id != uiState.currentChapter?.id) jumpToChapter(chapter)
+                },
+                onDismiss = { showChapterCatalog = false },
             )
         }
 
@@ -1502,4 +1524,3 @@ private fun ReaderSettingsSheet(
         }
     }
 }
-

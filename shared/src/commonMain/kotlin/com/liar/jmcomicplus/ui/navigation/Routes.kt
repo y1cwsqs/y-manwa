@@ -19,9 +19,11 @@ object Routes {
     const val SCHEDULE = "schedule"
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
+    const val WALLPAPER = "wallpaper"
     const val LOGIN = "login"
+    const val JM_REGISTER = "jm-register"
     const val SEARCH = "search"
-    const val MANWA = "manwa"
+    const val SOURCE_BROWSE = "source-browse/{sourceId}"
     const val MANWA_CATEGORY = "manwa-category"
     const val CATEGORY = "category"
     const val HISTORY = "history"
@@ -35,12 +37,19 @@ object Routes {
     const val ARG_COMIC_ID = "comicId"
     const val ARG_CHAPTER_ID = "chapterId"
     const val ARG_GENRE = "genre"
+    const val ARG_SOURCE_ID = "sourceId"
 
     const val DETAIL = "detail/{$ARG_COMIC_ID}"
+    const val NICECAT_READER = "nicecat-reader/{$ARG_COMIC_ID}"
+    const val NOYMANGA_READER = "noymanga-reader/{$ARG_COMIC_ID}"
     const val READER = "reader/{$ARG_COMIC_ID}/{$ARG_CHAPTER_ID}"
     const val GROUP_EDITOR = "group-editor?groupId={groupId}"
 
     fun detail(comicId: Int): String = "detail/$comicId"
+    fun niceCatReader(comicId: Int): String = "nicecat-reader/$comicId"
+    fun noyMangaReader(comicId: Int): String = "noymanga-reader/$comicId"
+
+    fun sourceBrowse(sourceId: String): String = "source-browse/$sourceId"
 
     fun reader(comicId: Long, chapterId: Long): String = "reader/$comicId/$chapterId"
 

@@ -17,13 +17,15 @@ class TokenBucket(
     private val mutex = Mutex()
 
     suspend fun acquire(bytes: Int) {
-        val limit = limitBytesPerSecond()
-        if (limit <= 0L) return
-        while (true) {
+        var remaining = bytes.toLong()
+        while (remaining > 0) {
+            val limit = limitBytesPerSecond()
+            if (limit <= 0L) return
             val granted = mutex.withLock {
                 val last = lastRefillAt
                 if (last == null) {
                     lastRefillAt = TimeSource.Monotonic.markNow()
+                    tokens = limit.toDouble()
                 } else {
                     val elapsedMillis = last.elapsedNow().inWholeMilliseconds
                     if (elapsedMillis > 0) {
@@ -32,15 +34,14 @@ class TokenBucket(
                         if (tokens > limit) tokens = limit.toDouble()
                     }
                 }
-                if (tokens >= bytes) {
-                    tokens -= bytes
-                    true
-                } else {
-                    false
-                }
+                // A page can be bigger than the one-second bucket. Consume available
+                // chunks rather than waiting for a token balance that can never exist.
+                val amount = minOf(remaining, tokens.toLong(), limit)
+                tokens -= amount
+                amount
             }
-            if (granted) return
-            delay(REFILL_INTERVAL_MILLIS)
+            remaining -= granted
+            if (remaining > 0) delay(REFILL_INTERVAL_MILLIS)
         }
     }
 

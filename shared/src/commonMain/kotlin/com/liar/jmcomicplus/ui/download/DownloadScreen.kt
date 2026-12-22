@@ -40,6 +40,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,7 +55,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liar.jmcomicplus.data.download.ChapterDownloadState
 import com.liar.jmcomicplus.data.download.DownloadTaskUi
+import com.liar.jmcomicplus.data.download.DownloadedComic
 import com.liar.jmcomicplus.data.model.JmComic
+import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.generated.resources.Res
 import com.liar.jmcomicplus.generated.resources.common_selected
 import com.liar.jmcomicplus.generated.resources.download_chapter_count_format
@@ -71,6 +74,7 @@ import com.liar.jmcomicplus.generated.resources.download_state_failed
 import com.liar.jmcomicplus.generated.resources.download_state_pending
 import com.liar.jmcomicplus.generated.resources.download_state_paused
 import com.liar.jmcomicplus.ui.components.EmptyState
+import com.liar.jmcomicplus.ui.widget.other.LocalToastHost
 import org.jetbrains.compose.resources.stringResource
 
 import androidx.compose.foundation.gestures.Orientation
@@ -91,6 +95,10 @@ fun DownloadScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(TAB_DOWNLOADING) }
+    DownloadRemovalFeedback(viewModel)
+    LaunchedEffect(tab) {
+        if (tab == TAB_DOWNLOADED) viewModel.refreshDownloaded()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -121,6 +129,14 @@ fun DownloadScreen(
                 onToggleExpanded = viewModel::toggleExpanded,
             )
         }
+    }
+}
+
+@Composable
+internal fun DownloadRemovalFeedback(viewModel: DownloadViewModel) {
+    val toastHost = LocalToastHost.current
+    LaunchedEffect(viewModel, toastHost) {
+        viewModel.removalMessages.collect { toastHost.showToast(it) }
     }
 }
 
@@ -324,7 +340,7 @@ private fun DownloadedTab(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val gridState = rememberLazyGridState()
                 LazyVerticalGrid(
-                    columns = comicGridCells(maxWidth),
+                    columns = comicGridCells(),
                     modifier = Modifier
                         .fillMaxSize()
                         .mouseDragScroll(Orientation.Vertical, gridState),
@@ -338,6 +354,7 @@ private fun DownloadedTab(
                         comic = comic,
                         selected = selected,
                         editMode = uiState.editMode,
+                        enabled = !uiState.removing,
                         onClick = {
                             if (uiState.editMode) {
                                 onToggleSelect(comic.comicId)
@@ -360,9 +377,10 @@ private fun DownloadedTab(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadedCard(
-    comic: DownloadedComicCard,
+    comic: DownloadedComic,
     selected: Boolean,
     editMode: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -370,7 +388,7 @@ private fun DownloadedCard(
     Column(
         modifier = Modifier
             .clip(cardShape)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongPress)
             .then(
                 if (selected) {
                     Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape)
@@ -387,7 +405,7 @@ private fun DownloadedCard(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "JM${comic.comicId}",
+                text = ComicSources.displayReference(comic.comicId),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -42,11 +42,12 @@ fun PreferenceSlider(
     enabled: Boolean = true,
     containerColor: Color = Color.Unspecified,
     shape: Shape = ShapeDefaults.default,
+    valueLabel: String? = null,
 ) {
     val resolvedContainerColor = containerColor.takeUnless { it == Color.Unspecified }
         ?: MaterialTheme.colorScheme.surfaceContainerLow
     val internalColor = contentColorFor(backgroundColor = resolvedContainerColor)
-    val valueText = value.trimTrailingZero() + valueSuffix
+    val valueText = valueLabel ?: (value.trimTrailingZero() + valueSuffix)
 
     CompositionLocalProvider(LocalContentColor provides internalColor) {
         Column(

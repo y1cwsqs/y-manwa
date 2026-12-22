@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,16 +31,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -49,20 +47,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
@@ -74,10 +77,14 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.savedstate.read
@@ -92,16 +99,17 @@ import com.liar.jmcomicplus.generated.resources.nav_bookshelf
 import com.liar.jmcomicplus.generated.resources.nav_category
 import com.liar.jmcomicplus.generated.resources.nav_daily_check
 import com.liar.jmcomicplus.generated.resources.nav_download
-import com.liar.jmcomicplus.generated.resources.nav_favorites
 import com.liar.jmcomicplus.generated.resources.nav_history
 import com.liar.jmcomicplus.generated.resources.nav_home
 import com.liar.jmcomicplus.generated.resources.nav_licenses
-import com.liar.jmcomicplus.generated.resources.nav_login
 import com.liar.jmcomicplus.generated.resources.nav_profile
 import com.liar.jmcomicplus.generated.resources.nav_schedule
 import com.liar.jmcomicplus.generated.resources.nav_search
 import com.liar.jmcomicplus.generated.resources.nav_settings
+import com.liar.jmcomicplus.generated.resources.login_register_hint
+import com.liar.jmcomicplus.generated.resources.login_register_title
 import com.liar.jmcomicplus.generated.resources.nav_update
+import com.liar.jmcomicplus.generated.resources.update_home_notice
 import org.jetbrains.compose.resources.stringResource
 import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ComicSources
@@ -111,6 +119,7 @@ import com.liar.jmcomicplus.di.AppContainer
 import com.liar.jmcomicplus.ui.adaptive.mouseDragPager
 import com.liar.jmcomicplus.ui.about.AboutScreen
 import com.liar.jmcomicplus.ui.bookshelf.BookshelfScreen
+import com.liar.jmcomicplus.ui.bookshelf.BookshelfTab
 import com.liar.jmcomicplus.ui.bookshelf.GroupEditorScreen
 import com.liar.jmcomicplus.ui.category.CategoryScreen
 import com.liar.jmcomicplus.ui.components.ComicCover
@@ -120,7 +129,6 @@ import com.liar.jmcomicplus.ui.detail.EXIT_DURATION_MILLIS
 import com.liar.jmcomicplus.ui.detail.FlightCover
 import com.liar.jmcomicplus.ui.detail.curvedCoverBounds
 import com.liar.jmcomicplus.ui.detail.DetailScreen
-import com.liar.jmcomicplus.ui.favorite.FavoriteScreen
 import com.liar.jmcomicplus.ui.history.WatchHistoryScreen
 import com.liar.jmcomicplus.ui.about.LicensesScreen
 import com.liar.jmcomicplus.ui.home.HomeScreen
@@ -137,8 +145,36 @@ import com.liar.jmcomicplus.ui.manwa.ManwaCategoryScreen
 import com.liar.jmcomicplus.ui.manwa.ManwaHomeScreen
 import com.liar.jmcomicplus.ui.manwa.SourceSwitch
 import com.liar.jmcomicplus.ui.manwa.jm18Tabs
+import com.liar.jmcomicplus.ui.manwa.manga18fxSearchTabs
+import com.liar.jmcomicplus.ui.manwa.Manga18fxCatalogHome
 import com.liar.jmcomicplus.ui.manwa.manwaMainTabs
+import com.liar.jmcomicplus.ui.manwa.allManwaTabs
+import com.liar.jmcomicplus.ui.manwa.nhentaiTabs
+import com.liar.jmcomicplus.ui.manwa.WnacgHome
+import com.liar.jmcomicplus.data.network.nicecat.NiceCatApi
+import com.liar.jmcomicplus.data.network.noymanga.NoyMangaApi
+import com.liar.jmcomicplus.ui.nicecat.NiceCatNativeHome
+import com.liar.jmcomicplus.ui.nicecat.NiceCatAgeNotice
+import com.liar.jmcomicplus.ui.nicecat.OfficialWebContent
+import com.liar.jmcomicplus.ui.nicecat.OfficialWebPage
+import com.liar.jmcomicplus.ui.nicecat.OfficialWebSite
+import com.liar.jmcomicplus.ui.nicecat.jmRegistrationPage
+import com.liar.jmcomicplus.ui.nicecat.OptionalOfficialSource
+import com.liar.jmcomicplus.ui.nicecat.niceCatTabs
+import com.liar.jmcomicplus.ui.nicecat.NoyMangaNativeHome
+import com.liar.jmcomicplus.ui.nicecat.NoyMangaSignInPane
+import com.liar.jmcomicplus.ui.nicecat.NoyMangaSessionContent
+import com.liar.jmcomicplus.ui.nicecat.noyMangaTabs
+import com.liar.jmcomicplus.ui.nicecat.noyMangaOfficialBook
+import com.liar.jmcomicplus.ui.nicecat.PicaWebHome
+import com.liar.jmcomicplus.ui.nicecat.BaoziMangaHome
 import com.liar.jmcomicplus.ui.settings.SettingsScreen
+import com.liar.jmcomicplus.ui.wallpaper.AppWallpaperLayer
+import com.liar.jmcomicplus.ui.wallpaper.LocalAppWallpaper
+import com.liar.jmcomicplus.ui.wallpaper.WallpaperSettingsScreen
+import com.liar.jmcomicplus.ui.wallpaper.supportsAppWallpaper
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperChromeColor
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 import com.liar.jmcomicplus.ui.download.DownloadScreen
 import com.liar.jmcomicplus.ui.download.DownloadViewModel
 import com.liar.jmcomicplus.ui.update.UpdateScreen
@@ -147,7 +183,11 @@ import com.liar.jmcomicplus.ui.widget.other.ToastHost
 import com.liar.jmcomicplus.ui.widget.other.rememberToastHostState
 import com.liar.jmcomicplus.ui.widget.enhanced.EnhancedTopAppBar
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+private val LocalNiceCatAgeConfirmation = compositionLocalOf<MutableState<Boolean>> { error("Missing access state") }
 
 class DetailTransitionStore {
     var sourceComic: JmComic? by mutableStateOf(null)
@@ -230,44 +270,74 @@ private fun GlobalCoverFlight(
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AppNavHost(
+    onReturnToSourcePicker: () -> Unit,
     modifier: Modifier = Modifier,
     updateState: UpdateState = UpdateState.Idle,
+    onAutomaticUpdateAnnounced: () -> Unit = {},
 ) {
     val navController = rememberNavController()
-    val detailTransitionStore = remember { DetailTransitionStore() }
-    val navScope = rememberCoroutineScope()
-    var pendingSearchQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val route = currentEntry?.destination?.route
+    val wallpaper = when (route) {
+        Routes.READER, Routes.NICECAT_READER, Routes.NOYMANGA_READER, Routes.LOGIN, Routes.JM_REGISTER -> null
+        else -> LocalAppWallpaper.current
+    }
+    var wallpaperPreviewScrim by remember { mutableStateOf<Int?>(null) }
+    // Only the source's root leaves this graph. Child destinations keep their normal back stack.
+    BackHandler(enabled = currentEntry?.destination?.route == Routes.HOME) {
+        if (navController.currentDestination?.route == Routes.HOME) onReturnToSourcePicker()
+    }
 
-    var updateNavigated by rememberSaveable { mutableStateOf(false) }
+    val detailTransitionStore = remember { DetailTransitionStore() }
+    var pendingSearchQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var sourceSearchRequested by rememberSaveable { mutableStateOf(false) }
 
     val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
 
-    // 按源累计使用时长：进入主页开始计时，切换源/退出主页时把上一段时长累加进对应源。
-    DisposableEffect(settings.activeSource) {
+    // 按源累计使用时长：每 30 秒落一次增量，切源/离开时补最后一段。
+    // 原实现只在 DisposableEffect 的 onDispose 里累加，用户一直待在同源不会写盘 → 界面永远显示"尚未使用"。
+    LaunchedEffect(settings.activeSource) {
         val source = settings.activeSource
+        if (source.isBlank()) return@LaunchedEffect
         val startedAt = currentEpochSeconds()
-        onDispose {
-            val elapsed = currentEpochSeconds() - startedAt
-            if (elapsed > 0 && source.isNotBlank()) {
+        var saved = 0L
+        fun commit() {
+            val delta = currentEpochSeconds() - startedAt - saved
+            if (delta > 0) {
                 AppContainer.repository.updateSettings {
                     val prev = it.sourceUsageSeconds[source] ?: 0L
-                    it.copy(sourceUsageSeconds = it.sourceUsageSeconds + (source to (prev + elapsed)))
+                    it.copy(sourceUsageSeconds = it.sourceUsageSeconds + (source to (prev + delta)))
                 }
+                saved += delta
             }
         }
-    }
-
-    LaunchedEffect(updateState) {
-        if (!updateNavigated && updateState is UpdateState.Available) {
-            updateNavigated = true
-            navController.navigate(Routes.UPDATE)
+        try {
+            while (true) {
+                delay(30_000)
+                commit()
+            }
+        } finally {
+            commit()
         }
     }
 
-    LaunchedEffect(Unit) {
-        runCatching { AppContainer.repository.autoCheckInIfNeeded() }
+    fun openUpdate() {
+        onAutomaticUpdateAnnounced()
+        navController.navigate(Routes.UPDATE) { launchSingleTop = true }
+    }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val checkInAccount = settings.userProfile?.id?.takeIf { settings.isLoggedIn && settings.autoCheckIn && it > 0 }
+    LaunchedEffect(lifecycle, checkInAccount) {
+        if (checkInAccount != null) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                AppContainer.repository.autoCheckInIfNeeded()
+                delay(15 * 60_000L) // Also handles midnight or a transient connection failure while open.
+            }
+        }
     }
 
     fun openDetail(comic: JmComic, bounds: Rect?) {
@@ -277,12 +347,27 @@ fun AppNavHost(
 
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     val toastHostState = rememberToastHostState()
-    CompositionLocalProvider(LocalToastHost provides toastHostState) {
+    val autoRelease = (updateState as? UpdateState.Available)?.takeIf { it.automatic }?.release
+    val updateNotice = autoRelease?.let { stringResource(Res.string.update_home_notice, it.tag) }
+    LaunchedEffect(route, lifecycle, settings.autoCheckUpdate, updateNotice) {
+        if (route == Routes.HOME && settings.autoCheckUpdate && updateNotice != null) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                try {
+                    toastHostState.showToast(updateNotice)
+                } finally {
+                    onAutomaticUpdateAnnounced()
+                }
+            }
+        }
+    }
+    val niceCatAccess = rememberSaveable { mutableStateOf(false) }
+    CompositionLocalProvider(LocalToastHost provides toastHostState, LocalAppWallpaper provides wallpaper, LocalNiceCatAgeConfirmation provides niceCatAccess) {
     Box(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { rootBounds = it.boundsInWindow() },
     ) {
+        AppWallpaperLayer(Modifier.matchParentSize(), previewScrim = wallpaperPreviewScrim.takeIf { route == Routes.WALLPAPER })
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
@@ -294,21 +379,38 @@ fun AppNavHost(
                 popEnterTransition = { fadeIn(tween(90)) },
                 popExitTransition = { fadeOut(tween(90)) },
             ) {
-                // HOME 是 NavHost 栈底：不再拦截返回键，交由系统直接退出应用。
                 TopLevelTabs(
                     onComicClick = ::openDetail,
+                    onReadDownloadedChapter = { comicId, chapterId ->
+                        navController.navigate(Routes.reader(comicId.toLong(), chapterId))
+                    },
                     onNavigateToSchedule = { navController.navigate(Routes.SCHEDULE) },
                     onNavigateToDownload = { navController.navigate(Routes.DOWNLOAD) },
                     onNavigateToSearch = {
                         pendingSearchQuery = null
-                        navController.navigate(Routes.SEARCH)
+                        sourceSearchRequested = settings.activeSource != ComicSources.JM
+                        navController.navigate(
+                            if (settings.activeSource == ComicSources.JM) Routes.SEARCH else Routes.sourceBrowse(settings.activeSource),
+                        )
                     },
-                    onNavigateToCategory = { navController.navigate(Routes.MANWA_CATEGORY) },
-                    onNavigateToManwa = { navController.navigate(Routes.MANWA) },
+                    onNavigateToCategory = {
+                        sourceSearchRequested = false
+                        val route = when (settings.activeSource) {
+                            ComicSources.JM -> Routes.CATEGORY
+                            ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI, ComicSources.NOYMANGA -> Routes.sourceBrowse(settings.activeSource)
+                            else -> Routes.MANWA_CATEGORY
+                        }
+                        navController.navigate(route)
+                    },
+                    onNavigateToManwa = {
+                        pendingSearchQuery = null
+                        sourceSearchRequested = true
+                        navController.navigate(Routes.sourceBrowse(ComicSources.MANWA))
+                    },
                     onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
+                    onCheckUpdate = ::openUpdate,
                     onNavigateToLogin = { navController.navigate(Routes.LOGIN) },
                     onNavigateToHistory = { navController.navigate(Routes.HISTORY) },
-                    onNavigateToFavorites = { navController.navigate(Routes.FAVORITES) },
                     onNavigateToDailyCheck = { navController.navigate(Routes.DAILY_CHECK) },
                     onNavigateToAbout = { navController.navigate(Routes.ABOUT) },
                     onOpenGroupEditor = { groupId ->
@@ -324,17 +426,56 @@ fun AppNavHost(
                     onInitialQueryConsumed = { pendingSearchQuery = null },
                 )
             }
-            composable(Routes.MANWA) {
-                ManwaScreen(
+            composable(
+                Routes.SOURCE_BROWSE,
+                arguments = listOf(navArgument(Routes.ARG_SOURCE_ID) { type = NavType.StringType }),
+            ) { entry ->
+                val sourceId = entry.arguments?.read { getString(Routes.ARG_SOURCE_ID) }.orEmpty()
+                val api = ComicSources.registered(sourceId)
+                if (api == null) {
+                    NestedScaffold("无法打开目录", onBack = { navController.popBackStack() }) { padding ->
+                        Text("该书源没有原生目录。请返回首页选择书源。", Modifier.padding(padding).padding(16.dp))
+                    }
+                    return@composable
+                }
+                if (sourceId == ComicSources.NICECAT && !niceCatAccess.value) {
+                    NestedScaffold("NiceCat", onBack = { navController.popBackStack() }) { padding ->
+                        Box(Modifier.fillMaxSize().padding(padding)) { NiceCatAgeNotice(onConfirm = { niceCatAccess.value = true }) }
+                    }
+                    return@composable
+                }
+                if (sourceId == ComicSources.NOYMANGA) {
+                    val signedIn by NoyMangaApi.signedIn.collectAsStateWithLifecycle()
+                    if (!signedIn) {
+                        NestedScaffold("NoyAcg", onBack = { navController.popBackStack() }) { padding ->
+                            Box(Modifier.fillMaxSize().padding(padding)) { NoyMangaSignInPane() }
+                        }
+                        return@composable
+                    }
+                }
+                WithSourceSession(sourceId) { ManwaScreen(
                     onBack = { navController.popBackStack() },
-                    onComicClick = { comic ->
-                        navController.navigate(Routes.detail(comic.id))
+                    onComicClick = { comic -> openDetail(comic, null) },
+                    initialSearchOpen = sourceSearchRequested,
+                    initialQuery = pendingSearchQuery,
+                    onInitialQueryConsumed = {
+                        pendingSearchQuery = null
+                        sourceSearchRequested = false
                     },
-                    initialSearchOpen = true,
-                    api = com.liar.jmcomicplus.data.network.ComicSources.byKey(
-                        AppContainer.repository.settings.value.activeSource,
-                    ),
-                )
+                    api = api,
+                    tabs = when (sourceId) {
+                        ComicSources.NHENTAI -> nhentaiTabs
+                        ComicSources.MANGA18FX -> manga18fxSearchTabs
+                        ComicSources.NICECAT -> niceCatTabs
+                        ComicSources.NOYMANGA -> noyMangaTabs
+                        else -> allManwaTabs
+                    },
+                    searchScope = when (sourceId) {
+                        ComicSources.NICECAT -> "搜索 NiceCat 官网 · 显示官网对外提供的结果"
+                        ComicSources.NOYMANGA -> "搜索 NoyAcg 全年龄漫画"
+                        else -> null
+                    },
+                ) }
             }
             composable(Routes.MANWA_CATEGORY) {
                 ManwaCategoryScreen(
@@ -358,21 +499,46 @@ fun AppNavHost(
                 NestedScaffold(stringResource(Res.string.nav_settings), onBack = { navController.popBackStack() }) { padding ->
                     Box(Modifier.fillMaxSize().padding(padding)) {
                         SettingsScreen(
-                            onCheckUpdate = {
-
-                                navScope.launch {
-                                    AppContainer.updateRepository.checkForUpdate(force = true)
-                                }
-                                navController.navigate(Routes.UPDATE)
-                            },
+                            onOpenWallpaper = if (supportsAppWallpaper) ({ navController.navigate(Routes.WALLPAPER) }) else null,
+                            onCheckUpdate = ::openUpdate,
                         )
                     }
                 }
             }
-            composable(Routes.LOGIN) {
-                NestedScaffold(stringResource(Res.string.nav_login), onBack = { navController.popBackStack() }) { padding ->
+            composable(Routes.WALLPAPER) {
+                NestedScaffold("应用壁纸", onBack = { navController.popBackStack() }) { padding ->
                     Box(Modifier.fillMaxSize().padding(padding)) {
-                        LoginScreen(onLoggedIn = { navController.popBackStack() })
+                        WallpaperSettingsScreen { wallpaperPreviewScrim = it }
+                    }
+                }
+            }
+            composable(Routes.LOGIN) {
+                NestedScaffold("登录禁漫账号", onBack = { navController.popBackStack() }) { padding ->
+                    Box(Modifier.fillMaxSize().padding(padding)) {
+                        LoginScreen(
+                            onLoggedIn = { navController.popBackStack() },
+                            onRegister = { navController.navigate(Routes.JM_REGISTER) { launchSingleTop = true } },
+                        )
+                    }
+                }
+            }
+            composable(Routes.JM_REGISTER) { registrationEntry ->
+                val activeEntry by navController.currentBackStackEntryAsState()
+                NestedScaffold(stringResource(Res.string.login_register_title), onBack = { navController.popBackStack() }) { padding ->
+                    Column(Modifier.fillMaxSize().padding(padding)) {
+                        Text(
+                            stringResource(Res.string.login_register_hint),
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (activeEntry == registrationEntry) {
+                            OfficialWebContent(
+                                jmRegistrationPage,
+                                requestVersion = 0,
+                                isTopmost = true,
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -386,13 +552,6 @@ fun AppNavHost(
                     }
                 }
             }
-            composable(Routes.FAVORITES) {
-                NestedScaffold(stringResource(Res.string.nav_favorites), onBack = { navController.popBackStack() }) { padding ->
-                    Box(Modifier.fillMaxSize().padding(padding)) {
-                        FavoriteScreen(onComicClick = ::openDetail)
-                    }
-                }
-            }
             composable(Routes.SCHEDULE) {
                 NestedScaffold(stringResource(Res.string.nav_schedule), onBack = { navController.popBackStack() }) { padding ->
                     Box(Modifier.fillMaxSize().padding(padding)) {
@@ -403,7 +562,9 @@ fun AppNavHost(
             composable(Routes.DOWNLOAD) {
                 val downloadViewModel: DownloadViewModel = viewModel { DownloadViewModel() }
                 val downloadUiState by downloadViewModel.uiState.collectAsStateWithLifecycle()
-                var showDownloadDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+                var pendingDownloadRemoval by remember {
+                    mutableStateOf<com.liar.jmcomicplus.data.download.DownloadedSnapshot?>(null)
+                }
                 NestedScaffold(
                     title = stringResource(Res.string.nav_download),
                     onBack = { navController.popBackStack() },
@@ -419,8 +580,8 @@ fun AppNavHost(
                                 modifier = Modifier.padding(end = 4.dp),
                             )
                             IconButton(
-                                onClick = { showDownloadDeleteConfirm = true },
-                                enabled = downloadUiState.selectedComicIds.isNotEmpty(),
+                                onClick = { pendingDownloadRemoval = downloadUiState.removalRequest(downloadUiState.selectedComicIds) },
+                                enabled = downloadUiState.selectedComicIds.isNotEmpty() && !downloadUiState.removing,
                             ) {
                                 Icon(
                                     Icons.Outlined.Delete,
@@ -444,23 +605,24 @@ fun AppNavHost(
                         )
                     }
                 }
-                if (showDownloadDeleteConfirm) {
+                pendingDownloadRemoval?.let { request ->
                     AlertDialog(
-                        onDismissRequest = { showDownloadDeleteConfirm = false },
+                        onDismissRequest = { pendingDownloadRemoval = null },
                         title = { Text(stringResource(Res.string.common_delete)) },
                         text = {
                             Text(
                                 stringResource(
                                     Res.string.download_delete_confirm,
-                                    downloadUiState.selectedComicIds.size,
+                                    request.comics.size,
                                 ),
                             )
                         },
                         confirmButton = {
                             TextButton(
+                                enabled = !downloadUiState.removing,
                                 onClick = {
-                                    downloadViewModel.deleteSelected()
-                                    showDownloadDeleteConfirm = false
+                                    pendingDownloadRemoval = null
+                                    downloadViewModel.removeDownloaded(request)
                                 },
                             ) {
                                 Text(
@@ -470,7 +632,7 @@ fun AppNavHost(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showDownloadDeleteConfirm = false }) {
+                            TextButton(onClick = { pendingDownloadRemoval = null }) {
                                 Text(stringResource(Res.string.common_cancel))
                             }
                         },
@@ -525,8 +687,24 @@ fun AppNavHost(
                 popExitTransition = { fadeOut(tween(30)) },
             ) { entry ->
                 val comicId = entry.arguments?.read { getInt(Routes.ARG_COMIC_ID) } ?: 0
+                val comicSource = ComicSources.keyForComicId(comicId)
+                if (comicSource == ComicSources.NICECAT && !niceCatAccess.value) {
+                    NestedScaffold("NiceCat", onBack = { navController.popBackStack() }) { padding ->
+                        Box(Modifier.fillMaxSize().padding(padding)) { NiceCatAgeNotice(onConfirm = { niceCatAccess.value = true }) }
+                    }
+                    return@composable
+                }
+                if (comicSource == ComicSources.NOYMANGA) {
+                    val signedIn by NoyMangaApi.signedIn.collectAsStateWithLifecycle()
+                    if (!signedIn) {
+                        NestedScaffold("NoyAcg", onBack = { navController.popBackStack() }) { padding ->
+                            Box(Modifier.fillMaxSize().padding(padding)) { NoyMangaSignInPane() }
+                        }
+                        return@composable
+                    }
+                }
                 val initialComic = detailTransitionStore.sourceComic?.takeIf { it.id == comicId }
-                DetailScreen(
+                WithSourceSession(comicSource) { DetailScreen(
                     comicId = comicId,
                     initialComic = initialComic,
                     sourceBounds = detailTransitionStore.sourceBounds,
@@ -540,16 +718,60 @@ fun AppNavHost(
                     onStartReading = { _, chapterId ->
                         navController.navigate(Routes.reader(comicId.toLong(), chapterId))
                     },
+                    onOpenOfficialReader = when (comicSource) {
+                        ComicSources.NICECAT -> { { navController.navigate(Routes.niceCatReader(comicId)) } }
+                        ComicSources.NOYMANGA -> { { navController.navigate(Routes.noyMangaReader(comicId)) } }
+                        else -> null
+                    },
                     onRequireLogin = { navController.navigate(Routes.LOGIN) },
                     onOpenRelated = { relatedId ->
                         detailTransitionStore.clear()
                         navController.navigate(Routes.detail(relatedId))
                     },
                     onSearchTag = { tag ->
+                        val sourceId = ComicSources.keyForComicId(comicId)
                         pendingSearchQuery = tag
-                        navController.navigate(Routes.SEARCH)
+                        sourceSearchRequested = sourceId != ComicSources.JM
+                        navController.navigate(
+                            if (sourceId == ComicSources.JM) Routes.SEARCH else Routes.sourceBrowse(sourceId),
+                        )
                     },
-                )
+                ) }
+            }
+            composable(
+                route = Routes.NICECAT_READER,
+                arguments = listOf(navArgument(Routes.ARG_COMIC_ID) { type = NavType.IntType }),
+            ) { entry ->
+                val comicId = entry.arguments?.read { getInt(Routes.ARG_COMIC_ID) } ?: 0
+                val page = remember(comicId) {
+                    NiceCatApi.readerUrl(comicId)?.let { OfficialWebPage(OfficialWebSite.NiceCat, "官网阅读", it) }
+                }
+                NestedScaffold("NiceCat 官网阅读", onBack = { navController.popBackStack() }) { padding ->
+                    if (!niceCatAccess.value) {
+                        Box(Modifier.fillMaxSize().padding(padding)) { NiceCatAgeNotice(onConfirm = { niceCatAccess.value = true }) }
+                    } else if (page != null) {
+                        OfficialWebContent(page, requestVersion = 0, isTopmost = true, modifier = Modifier.fillMaxSize().padding(padding))
+                    } else {
+                        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                            Text("没有找到这部作品的官网地址，请返回目录重新打开。")
+                        }
+                    }
+                }
+            }
+            composable(
+                route = Routes.NOYMANGA_READER,
+                arguments = listOf(navArgument(Routes.ARG_COMIC_ID) { type = NavType.IntType }),
+            ) { entry ->
+                val comicId = entry.arguments?.read { getInt(Routes.ARG_COMIC_ID) } ?: 0
+                val page = remember(comicId) { noyMangaOfficialBook(comicId) }
+                NestedScaffold("NoyAcg 官网阅读", onBack = { navController.popBackStack() }) { padding ->
+                    Column(Modifier.fillMaxSize().padding(padding)) {
+                        if (page != null) {
+                            Text("官网可能要求重新登录；App 与网页会话分开。", Modifier.padding(12.dp))
+                            OfficialWebContent(page, requestVersion = 0, isTopmost = true, modifier = Modifier.fillMaxWidth().weight(1f))
+                        } else Text("未找到有效的 NoyAcg 作品地址。", Modifier.padding(16.dp))
+                    }
+                }
             }
             composable(
                 route = Routes.READER,
@@ -589,15 +811,16 @@ fun AppNavHost(
 @Composable
 private fun TopLevelTabs(
     onComicClick: (JmComic, Rect?) -> Unit,
+    onReadDownloadedChapter: (Int, Long) -> Unit,
     onNavigateToSchedule: () -> Unit,
     onNavigateToDownload: () -> Unit,
     onNavigateToSearch: () -> Unit,
     onNavigateToCategory: () -> Unit,
     onNavigateToManwa: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onNavigateToLogin: () -> Unit,
     onNavigateToHistory: () -> Unit,
-    onNavigateToFavorites: () -> Unit,
     onNavigateToDailyCheck: () -> Unit,
     onNavigateToAbout: () -> Unit,
     onOpenGroupEditor: (Long?) -> Unit,
@@ -606,6 +829,13 @@ private fun TopLevelTabs(
     val pagerState = rememberPagerState(pageCount = { destinations.size })
     val scope = rememberCoroutineScope()
     val selectedIndex = pagerState.currentPage
+    // 普通切页保留书架子页；仅「我的收藏」快捷入口主动切到收藏。
+    var bookshelfTabIndex by rememberSaveable { mutableIntStateOf(BookshelfTab.Favorites.ordinal) }
+    val onBookshelfTabChange: (BookshelfTab) -> Unit = { bookshelfTabIndex = it.ordinal }
+    val openBookshelfFavorites: () -> Unit = {
+        onBookshelfTabChange(BookshelfTab.Favorites)
+        scope.launch { pagerState.animateScrollToPage(destinations.indexOf(TopLevelDestination.Bookshelf)) }
+    }
 
     val density = LocalDensity.current
     val windowInfo = LocalWindowInfo.current
@@ -616,7 +846,7 @@ private fun TopLevelTabs(
         Row(modifier = Modifier.fillMaxSize()) {
             NavigationRail(
                 modifier = Modifier.fillMaxHeight(),
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = wallpaperChromeColor(MaterialTheme.colorScheme.surface),
             ) {
                 destinations.forEachIndexed { index, destination ->
                     NavigationRailItem(
@@ -635,16 +865,20 @@ private fun TopLevelTabs(
             TopLevelPager(
                 pagerState = pagerState,
                 destinations = destinations,
+                bookshelfTab = BookshelfTab.entries[bookshelfTabIndex],
+                onBookshelfTabChange = onBookshelfTabChange,
                 onComicClick = onComicClick,
+                onReadDownloadedChapter = onReadDownloadedChapter,
                 onNavigateToSchedule = onNavigateToSchedule,
                 onNavigateToDownload = onNavigateToDownload,
                 onNavigateToSearch = onNavigateToSearch,
                 onNavigateToCategory = onNavigateToCategory,
                 onNavigateToManwa = onNavigateToManwa,
                 onNavigateToSettings = onNavigateToSettings,
+                onCheckUpdate = onCheckUpdate,
                 onNavigateToLogin = onNavigateToLogin,
                 onNavigateToHistory = onNavigateToHistory,
-                onNavigateToFavorites = onNavigateToFavorites,
+                onNavigateToFavorites = openBookshelfFavorites,
                 onNavigateToDailyCheck = onNavigateToDailyCheck,
                 onNavigateToAbout = onNavigateToAbout,
                 onOpenGroupEditor = onOpenGroupEditor,
@@ -654,9 +888,11 @@ private fun TopLevelTabs(
     } else {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
+            containerColor = wallpaperPageColor(),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                NavigationBar {
+                NavigationBar(containerColor = wallpaperChromeColor(MaterialTheme.colorScheme.surfaceContainer)) {
                     destinations.forEachIndexed { index, destination ->
                         NavigationBarItem(
                             selected = selectedIndex == index,
@@ -676,16 +912,20 @@ private fun TopLevelTabs(
             TopLevelPager(
                 pagerState = pagerState,
                 destinations = destinations,
+                bookshelfTab = BookshelfTab.entries[bookshelfTabIndex],
+                onBookshelfTabChange = onBookshelfTabChange,
                 onComicClick = onComicClick,
+                onReadDownloadedChapter = onReadDownloadedChapter,
                 onNavigateToSchedule = onNavigateToSchedule,
                 onNavigateToDownload = onNavigateToDownload,
                 onNavigateToSearch = onNavigateToSearch,
                 onNavigateToCategory = onNavigateToCategory,
                 onNavigateToManwa = onNavigateToManwa,
                 onNavigateToSettings = onNavigateToSettings,
+                onCheckUpdate = onCheckUpdate,
                 onNavigateToLogin = onNavigateToLogin,
                 onNavigateToHistory = onNavigateToHistory,
-                onNavigateToFavorites = onNavigateToFavorites,
+                onNavigateToFavorites = openBookshelfFavorites,
                 onNavigateToDailyCheck = onNavigateToDailyCheck,
                 onNavigateToAbout = onNavigateToAbout,
                 onOpenGroupEditor = onOpenGroupEditor,
@@ -701,13 +941,17 @@ private fun TopLevelTabs(
 private fun TopLevelPager(
     pagerState: PagerState,
     destinations: List<TopLevelDestination>,
+    bookshelfTab: BookshelfTab,
+    onBookshelfTabChange: (BookshelfTab) -> Unit,
     onComicClick: (JmComic, Rect?) -> Unit,
+    onReadDownloadedChapter: (Int, Long) -> Unit,
     onNavigateToSchedule: () -> Unit,
     onNavigateToDownload: () -> Unit,
     onNavigateToSearch: () -> Unit,
     onNavigateToCategory: () -> Unit,
     onNavigateToManwa: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onNavigateToLogin: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToFavorites: () -> Unit,
@@ -716,13 +960,17 @@ private fun TopLevelPager(
     onOpenGroupEditor: (Long?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
+    val useWebGestures = isOfficialWebSource(settings.activeSource)
     HorizontalPager(
         state = pagerState,
-        modifier = modifier.mouseDragPager(pagerState, Orientation.Horizontal),
+        modifier = if (useWebGestures) modifier else modifier.mouseDragPager(pagerState, Orientation.Horizontal),
         beyondViewportPageCount = 1,
+        userScrollEnabled = !useWebGestures,
     ) { page ->
         when (destinations[page]) {
             TopLevelDestination.Home -> HomeTab(
+                isSelected = pagerState.settledPage == page,
                 onComicClick = onComicClick,
                 onNavigateToCategory = onNavigateToCategory,
                 onNavigateToManwa = onNavigateToManwa,
@@ -730,10 +978,17 @@ private fun TopLevelPager(
                 onNavigateToSchedule = onNavigateToSchedule,
             )
             TopLevelDestination.Bookshelf -> BookshelfScreen(
+                tab = bookshelfTab,
+                onTabChange = onBookshelfTabChange,
+                isVisible = pagerState.settledPage == page,
+                activeSource = settings.activeSource,
                 onComicClick = onComicClick,
+                onReadDownloadedChapter = onReadDownloadedChapter,
+                onOpenGroupEditor = onOpenGroupEditor,
             )
             TopLevelDestination.Profile -> ProfileTab(
                 onNavigateToSettings = onNavigateToSettings,
+                onCheckUpdate = onCheckUpdate,
                 onNavigateToHistory = onNavigateToHistory,
                 onNavigateToFavorites = onNavigateToFavorites,
                 onNavigateToDailyCheck = onNavigateToDailyCheck,
@@ -746,7 +1001,13 @@ private fun TopLevelPager(
 }
 
 @Composable
+private fun WithSourceSession(sourceId: String, content: @Composable () -> Unit) {
+    if (sourceId == ComicSources.NOYMANGA) NoyMangaSessionContent(content) else content()
+}
+
+@Composable
 private fun HomeTab(
+    isSelected: Boolean,
     onComicClick: (JmComic, Rect?) -> Unit,
     onNavigateToCategory: () -> Unit,
     onNavigateToManwa: () -> Unit,
@@ -754,33 +1015,33 @@ private fun HomeTab(
     onNavigateToSchedule: () -> Unit,
 ) {
     val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
+    val useOfficialSearch = isOfficialWebSource(settings.activeSource)
+    val noyMangaSignedIn by NoyMangaApi.signedIn.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var showSourcePicker by remember { mutableStateOf(false) }
+    var niceCatAccessConfirmed by LocalNiceCatAgeConfirmation.current
 
     Box(Modifier.fillMaxSize()) {
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        // 该抽屉是漫蛙专用的（线路测速 + 内代理），禁漫等其他源不应弹出，否则会看到漫蛙线路。
-        gesturesEnabled = settings.activeSource == ComicSources.MANWA,
-        drawerContent = {
-            SourceDrawer(
-                onClose = { scope.launch { drawerState.close() } },
-            )
-        },
-    ) {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
+            containerColor = wallpaperPageColor(),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 EnhancedTopAppBar(
                     title = { Text(contentSourceName(settings.activeSource)) },
                     actions = {
+                        // 切换内容源：点开「选择内容」页，选中即热切换（原来没有入口，只能退出重进）。
+                        IconButton(onClick = { showSourcePicker = true }) {
+                            Icon(Icons.Outlined.AutoStories, contentDescription = "切换内容源")
+                        }
                         // 搜索按当前源分发：漫蛙走漫蛙搜索页，禁漫走通用搜索页（禁漫数据）。
-                        IconButton(
+                        if (!useOfficialSearch &&
+                            (settings.activeSource != ComicSources.NICECAT || niceCatAccessConfirmed) &&
+                            (settings.activeSource != ComicSources.NOYMANGA || noyMangaSignedIn)
+                        ) IconButton(
                             onClick = if (settings.activeSource == ComicSources.MANWA) {
                                 onNavigateToManwa
                             } else {
@@ -799,37 +1060,64 @@ private fun HomeTab(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                ManwaHomeScreen(
-                    onComicClick = { comic -> onComicClick(comic, null) },
-                    onOpenCategory = onNavigateToCategory,
-                    api = ComicSources.byKey(settings.activeSource),
-                    tabs = if (settings.activeSource == ComicSources.JM) {
-                        jm18Tabs
-                    } else {
-                        manwaMainTabs
-                    },
-                )
+                // 以源为 key 强制重建整棵首页：切换源后立刻加载新源数据，无需退出 App。
+                // 只靠 ManwaHomeScreen 内部的 viewModel(key=api.title) 在部分场景不会重建（Pager 缓存页）。
+                key(settings.activeSource) {
+                    when (settings.activeSource) {
+                        ComicSources.NICECAT -> NiceCatNativeHome(
+                            isTopmost = isSelected && !showSourcePicker,
+                            accessConfirmed = niceCatAccessConfirmed,
+                            onConfirmAccess = { niceCatAccessConfirmed = true },
+                            onComicClick = { comic -> onComicClick(comic, null) },
+                        )
+                        ComicSources.NOYMANGA -> NoyMangaNativeHome(
+                            isTopmost = isSelected && !showSourcePicker,
+                            onComicClick = { comic -> onComicClick(comic, null) },
+                        )
+                        // The WebView proxy override is process-wide; release this session when leaving Home.
+                        BAOZI_MANGA_SOURCE -> if (isSelected) BaoziMangaHome(isTopmost = !showSourcePicker)
+                        PICA_WEB_SOURCE -> OptionalOfficialSource(
+                            title = "哔咔漫画",
+                            reason = "未接入原生目录和阅读。可按需通过 App 内置代理打开网页选线。",
+                            isTopmost = isSelected && !showSourcePicker,
+                        ) { PicaWebHome(isTopmost = isSelected && !showSourcePicker) }
+                        ComicSources.MANGA18FX -> Manga18fxCatalogHome(onComicClick = { comic -> onComicClick(comic, null) })
+                        ComicSources.WNACG -> WnacgHome(onComicClick = { comic -> onComicClick(comic, null) })
+                        else -> ManwaHomeScreen(
+                            onComicClick = { comic -> onComicClick(comic, null) },
+                            onOpenCategory = onNavigateToCategory,
+                            api = ComicSources.byKey(settings.activeSource),
+                            tabs = when (settings.activeSource) {
+                                ComicSources.JM -> jm18Tabs
+                                ComicSources.NHENTAI -> nhentaiTabs
+                                else -> manwaMainTabs
+                            },
+                        )
+                    }
+                }
             }
         }
 
-    if (showSourcePicker) {
-        ContentSourcePickerScreen(
-            currentSourceId = settings.activeSource,
-            onConfirm = { id ->
-                AppContainer.repository.updateSettings { it.copy(activeSource = id) }
-                showSourcePicker = false
-            },
-            onDismiss = { showSourcePicker = false },
-            usage = settings.sourceUsageSeconds,
-        )
-    }
-    }
+        if (showSourcePicker) {
+            ContentSourcePickerScreen(
+                currentSourceId = settings.activeSource,
+                onConfirm = { id ->
+                    AppContainer.repository.updateSettings { it.copy(activeSource = id) }
+                    showSourcePicker = false
+                },
+                onDismiss = { showSourcePicker = false },
+                usage = settings.sourceUsageSeconds,
+                sourceOrder = settings.sourceOrder,
+                onSourceOrderChange = { order -> AppContainer.repository.updateSettings { it.copy(sourceOrder = order) } },
+            )
+        }
     }
 }
 
 @Composable
 private fun ProfileTab(
     onNavigateToSettings: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToFavorites: () -> Unit,
     onNavigateToDailyCheck: () -> Unit,
@@ -843,6 +1131,8 @@ private fun ProfileTab(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = wallpaperPageColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             EnhancedTopAppBar(
@@ -857,9 +1147,10 @@ private fun ProfileTab(
                 .padding(innerPadding),
         ) {
             when (settings.activeSource) {
-                // 漫蛙与禁漫都支持账号体系；ManwaProfileScreen 内部按 activeSource 区分展示。
-                "manwa", "jm18" -> ManwaProfileScreen(
+                ComicSources.MANWA, ComicSources.JM, ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI,
+                ComicSources.NICECAT, ComicSources.NOYMANGA, PICA_WEB_SOURCE, BAOZI_MANGA_SOURCE -> ManwaProfileScreen(
                     onNavigateToSettings = onNavigateToSettings,
+                    onCheckUpdate = onCheckUpdate,
                     onNavigateToAbout = onNavigateToAbout,
                     onNavigateToLogin = onNavigateToLogin,
                     onNavigateToFavorites = onNavigateToFavorites,
@@ -892,6 +1183,8 @@ private fun NestedScaffold(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = wallpaperPageColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             EnhancedTopAppBar(

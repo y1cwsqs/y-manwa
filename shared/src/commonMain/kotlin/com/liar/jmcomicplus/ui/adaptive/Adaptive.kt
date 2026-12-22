@@ -10,16 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-fun comicGridCells(availableWidth: Dp): GridCells = when {
-    availableWidth < 600.dp -> GridCells.Fixed(3)
-    availableWidth < 840.dp -> GridCells.Adaptive(150.dp)
-    availableWidth < 1280.dp -> GridCells.Adaptive(160.dp)
-    else -> GridCells.Adaptive(172.dp)
-}
+fun comicGridCells(): GridCells = GridCells.Fixed(4)
 
 fun Modifier.mouseDragScroll(
     orientation: Orientation,

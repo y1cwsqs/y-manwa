@@ -7,6 +7,12 @@ import com.liar.jmcomicplus.data.download.downloadRootPath
 import com.liar.jmcomicplus.data.network.ApiResult
 import com.liar.jmcomicplus.data.network.ChapterImages
 import com.liar.jmcomicplus.data.network.ComicSources
+import com.liar.jmcomicplus.data.network.JmSourceApi
+import com.liar.jmcomicplus.data.network.createDatabaseDriver
+import com.liar.jmcomicplus.data.network.manga18fx.Manga18fxApi
+import com.liar.jmcomicplus.data.network.manwa.ManwaApi
+import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
+import com.liar.jmcomicplus.data.network.wnacg.WnacgApi
 import com.liar.jmcomicplus.data.repository.ComicRepository
 import com.liar.jmcomicplus.data.repository.JmComicRepository
 import com.liar.jmcomicplus.data.update.UpdateRepository
@@ -15,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 object AppContainer {
+    internal val databaseDriver by lazy { createDatabaseDriver() }
     val repository: ComicRepository by lazy { JmComicRepository() }
 
     val updateRepository: UpdateRepository by lazy { UpdateRepository() }
@@ -33,12 +40,28 @@ object AppContainer {
             settingsState = repository.settings,
             // 按章节 id 分发到对应内容源（漫蛙章节 id 为负数区间），不能直接用禁漫接口。
             chapterImagesProvider = { chapterId ->
-                when (val r = ComicSources.forChapterId(chapterId).loadChapterImages(chapterId)) {
-                    is ApiResult.Success -> ChapterImages(urls = r.data, scrambleId = 0, speed = "")
-                    is ApiResult.Error -> null
+                val source = ComicSources.forChapterId(chapterId)
+                if (source == JmSourceApi) {
+                    (repository.loadChapterImages(chapterId) as? ApiResult.Success)?.data
+                } else {
+                    when (val r = source.loadChapterImages(chapterId)) {
+                        is ApiResult.Success -> ChapterImages(urls = r.data, scrambleId = Int.MAX_VALUE, speed = "")
+                        is ApiResult.Error -> null
+                    }
                 }
             },
-            imageBytesProvider = { url -> repository.fetchImageBytes(url) },
+            imageBytesProvider = { chapterId, url ->
+                when (ComicSources.forChapterId(chapterId)) {
+                    WnacgApi -> WnacgApi.downloadImageBytes(url)
+                    ManwaApi -> ManwaApi.downloadImageBytes(url)
+                    Manga18fxApi -> Manga18fxApi.imageBytes(url)
+                    NhentaiApi -> when (val result = NhentaiApi.loadImageBytes(url)) {
+                        is ApiResult.Success -> result.data
+                        is ApiResult.Error -> error(result.message)
+                    }
+                    else -> repository.fetchImageBytes(url)
+                }
+            },
             chapterIndexSaver = { comicId, chapters ->
                 downloadedLibrary.saveChapterIndex(comicId, chapters)
             },

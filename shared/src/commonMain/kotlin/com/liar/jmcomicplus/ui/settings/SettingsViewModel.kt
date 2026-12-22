@@ -3,6 +3,9 @@ package com.liar.jmcomicplus.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.liar.jmcomicplus.data.model.AppLanguage
+import com.liar.jmcomicplus.data.model.MAX_DOWNLOAD_CHAPTERS
+import com.liar.jmcomicplus.data.model.MAX_DOWNLOAD_IMAGES_PER_CHAPTER
+import com.liar.jmcomicplus.data.model.NO_DOWNLOAD_SPEED_LIMIT
 import com.liar.jmcomicplus.data.model.NightMode
 import com.liar.jmcomicplus.data.model.ThemeDefaults
 import com.liar.jmcomicplus.data.network.JmApiConstants
@@ -52,9 +55,10 @@ data class SettingsUiState(
 
     val downloadPath: String = "",
 
-    val maxConcurrentDownloads: Int = 1,
+    val maxConcurrentDownloads: Int = MAX_DOWNLOAD_CHAPTERS,
+    val imageConcurrency: Int = MAX_DOWNLOAD_IMAGES_PER_CHAPTER,
 
-    val downloadSpeedLimit: Int = 0,
+    val downloadSpeedLimit: Int = NO_DOWNLOAD_SPEED_LIMIT,
 
     val hostDelays: Map<String, Int> = emptyMap(),
 
@@ -89,6 +93,7 @@ class SettingsViewModel(
             autoCheckIn = settings.autoCheckIn,
             downloadPath = settings.downloadPath,
             maxConcurrentDownloads = settings.maxConcurrentDownloads,
+            imageConcurrency = settings.imageConcurrency,
             downloadSpeedLimit = settings.downloadSpeedLimit,
             imageHostCandidates = buildList {
                 if (settings.remoteImageHost.isNotBlank()) add(settings.remoteImageHost)
@@ -168,7 +173,11 @@ class SettingsViewModel(
     }
 
     fun setMaxConcurrentDownloads(count: Int) {
-        repository.updateSettings { it.copy(maxConcurrentDownloads = count.coerceIn(1, 8)) }
+        repository.updateSettings { it.copy(maxConcurrentDownloads = count.coerceIn(1, MAX_DOWNLOAD_CHAPTERS)) }
+    }
+
+    fun setImageConcurrency(count: Int) {
+        repository.updateSettings { it.copy(imageConcurrency = count.coerceIn(1, MAX_DOWNLOAD_IMAGES_PER_CHAPTER)) }
     }
 
     fun setDownloadSpeedLimit(limitKBPerSecond: Int) {

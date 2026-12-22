@@ -19,6 +19,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +41,7 @@ import com.liar.jmcomicplus.ui.components.ComicCard
 import com.liar.jmcomicplus.ui.components.EmptyState
 import com.liar.jmcomicplus.ui.components.ErrorState
 import com.liar.jmcomicplus.ui.components.LoadingState
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,6 +179,8 @@ fun ManwaCategoryScreen(
     val settings by AppContainer.repository.settings.collectAsStateWithLifecycle()
 
     Scaffold(
+        containerColor = wallpaperPageColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
             TopAppBar(
                 title = { Text("漫画分类 · 漫蛙") },

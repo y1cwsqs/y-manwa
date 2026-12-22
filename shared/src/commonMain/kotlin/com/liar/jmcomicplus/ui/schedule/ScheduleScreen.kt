@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -289,8 +288,7 @@ private fun ComicGrid(
         }
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val gridWidth = maxWidth
+    Box(modifier = modifier.fillMaxWidth()) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
@@ -298,7 +296,7 @@ private fun ComicGrid(
         ) {
             LazyVerticalGrid(
                 state = gridState,
-                columns = comicGridCells(gridWidth),
+                columns = comicGridCells(),
                 modifier = Modifier
                     .fillMaxSize()
                     .mouseDragScroll(Orientation.Vertical, gridState),

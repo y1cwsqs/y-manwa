@@ -1,5 +1,6 @@
 package com.liar.jmcomicplus.data.download
 
+import com.liar.jmcomicplus.data.network.ComicSources
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -25,21 +26,60 @@ data class DownloadedChapter(
     val sizeBytes: Long,
 )
 
+internal data class DownloadedSnapshot(
+    val root: Path? = null,
+    val comics: List<DownloadedComic> = emptyList(),
+)
+
+internal enum class ArchiveRemoval { Removed, Missing, Busy, Failed }
+
+internal data class DownloadRemovalResult(
+    val counts: Map<ArchiveRemoval, Int> = emptyMap(),
+    val directoryChanged: Boolean = false,
+) {
+    operator fun get(outcome: ArchiveRemoval): Int = counts[outcome] ?: 0
+}
+
 class LocalChapterSource(
     private val archivePath: Path,
 ) {
     private val fileSystem = FileSystem.SYSTEM
     val pageNames: List<String> by lazy {
         openZip().useZip { zip ->
-            zip.entries.map { it.name }.filterNot { it.endsWith('/') }.sorted()
+            zip.entries.map { it.name }
+                .filter { it.substringAfterLast('.', "").lowercase() in offlineImageExtensions }
+                .sorted()
         }
     }
 
     val pageCount: Int get() = pageNames.size
 
+    internal val pageInfo: OfflinePageInfo? by lazy {
+        runCatching {
+            openZip().useZip { zip ->
+                val entry = zip.getEntry(OFFLINE_INFO_ENTRY) ?: return@useZip null
+                if (entry.size !in 1L..OFFLINE_INFO_MAX_BYTES.toLong()) return@useZip null
+                val stream = zip.getInputStream(entry)
+                try {
+                    val buffer = ByteArray(entry.size.toInt())
+                    var offset = 0
+                    while (offset < buffer.size) {
+                        val read = stream.read(buffer, offset, buffer.size - offset)
+                        if (read <= 0) return@useZip null
+                        offset += read
+                    }
+                    if (stream.read() != -1) return@useZip null
+                    parseOfflinePageInfo(buffer, pageCount)
+                } finally {
+                    stream.close()
+                }
+            }
+        }.getOrNull()
+    }
+
     fun readPage(index: Int): ByteArray? {
         val name = pageNames.getOrNull(index) ?: return null
-        return openZip().useZip { zip ->
+        val raw = openZip().useZip { zip ->
             val entry = zip.getEntry(name) ?: return@useZip null
             val stream = zip.getInputStream(entry)
             try {
@@ -47,7 +87,10 @@ class LocalChapterSource(
             } finally {
                 runCatching { stream.close() }
             }
-        }
+        } ?: return null
+        // 兼容历史 CBZ：早期漫蛙图片因域名判定走了不解密分支，包内是密文。
+        // 读到不是图片头时尝试解密，解不开就原样返回（禁漫等明文图不受影响）。
+        return com.liar.jmcomicplus.data.network.manwa.ManwaApi.decryptImageBytesIfNeeded(raw)
     }
 
     private inline fun <T> ZipFile.useZip(block: (ZipFile) -> T): T {
@@ -87,60 +130,83 @@ class DownloadedLibrary(
 
     private val root: Path get() = rootPath.toPath()
 
-    fun scan(): List<DownloadedComic> {
-        if (!fileSystem.exists(root)) return emptyList()
-        val comics = fileSystem.listOrNull(root).orEmpty()
-            .filter { it.name.startsWith(DownloadPaths.COMIC_FOLDER_PREFIX) }
-            .mapNotNull { comicDir ->
+    internal fun resolvedRoot(): Path? = runCatching {
+        fileSystem.canonicalize(root).takeIf { fileSystem.metadata(it).isDirectory }
+    }.getOrNull()
+
+    fun scan(): List<DownloadedComic> = snapshot().comics
+
+    internal fun snapshot(): DownloadedSnapshot {
+        val downloadRoot = resolvedRoot() ?: return DownloadedSnapshot()
+        val comics = fileSystem.listOrNull(downloadRoot).orEmpty()
+            .mapNotNull comic@{ comicDir ->
                 val comicId = comicDir.name
                     .removePrefix(DownloadPaths.COMIC_FOLDER_PREFIX)
-                    .toIntOrNull() ?: return@mapNotNull null
+                    .toIntOrNull() ?: return@comic null
+                if (comicDir.name != "${DownloadPaths.COMIC_FOLDER_PREFIX}$comicId" ||
+                    !runCatching { isLocalDirectory(comicDir) }.getOrDefault(false)
+                ) return@comic null
                 val chapters = fileSystem.listOrNull(comicDir).orEmpty()
                     .filter { it.name.endsWith(CBZ_SUFFIX) && !it.name.startsWith(".") }
-                    .mapNotNull { file ->
+                    .mapNotNull chapter@{ file ->
                         val chapterId = file.name.removeSuffix(CBZ_SUFFIX).toLongOrNull()
-                            ?: return@mapNotNull null
-                        val size = runCatching { fileSystem.metadata(file).size ?: 0L }.getOrDefault(0L)
-                        DownloadedChapter(chapterId, file.name, size)
+                            ?: return@chapter null
+                        if (file.name != "$chapterId$CBZ_SUFFIX") return@chapter null
+                        val metadata = runCatching { fileSystem.metadata(file) }.getOrNull()
+                            ?: return@chapter null
+                        if (!metadata.isRegularFile || metadata.symlinkTarget != null) return@chapter null
+                        DownloadedChapter(chapterId, file.name, metadata.size ?: 0L)
                     }
                     .sortedBy { it.chapterId }
                 DownloadedComic(
                     comicId = comicId,
-                    name = comicTitle(comicId),
+                    name = readComicTitle(comicId, comicDir),
                     chapters = chapters,
                 )
             }
             .filter { it.chapters.isNotEmpty() }
             .sortedBy { it.comicId }
-        return comics
+        return DownloadedSnapshot(downloadRoot, comics)
     }
 
     fun localChapter(comicId: Int, chapterId: Long): LocalChapterSource? {
         val path = chapterArchivePath(comicId, chapterId)
         if (!fileSystem.exists(path)) return null
-        return runCatching { LocalChapterSource(path) }.getOrNull()
+        return runCatching { LocalChapterSource(path).takeIf { it.pageCount > 0 } }.getOrNull()
     }
 
-    fun deleteComic(comicId: Int): Boolean = runCatching {
-        val dir = comicDirPath(comicId)
-        if (fileSystem.exists(dir)) {
-            fileSystem.deleteRecursively(dir)
-        }
-    }.isSuccess
+    // Called by the engine while it prevents the same chapter from getting a new writer.
+    // Construct the exact archive path from IDs, never from a display title or filename.
+    internal fun removeCompletedArchive(downloadRoot: Path, comicId: Int, chapterId: Long): ArchiveRemoval =
+        runCatching {
+            val comicDir = downloadRoot / "${DownloadPaths.COMIC_FOLDER_PREFIX}$comicId"
+            if (fileSystem.metadataOrNull(comicDir) == null) return@runCatching ArchiveRemoval.Missing
+            if (!isLocalDirectory(comicDir)) return@runCatching ArchiveRemoval.Failed
+            val archive = comicDir / "$chapterId$CBZ_SUFFIX"
+            val metadata = fileSystem.metadataOrNull(archive) ?: return@runCatching ArchiveRemoval.Missing
+            if (!metadata.isRegularFile || metadata.symlinkTarget != null || fileSystem.canonicalize(archive) != archive) {
+                return@runCatching ArchiveRemoval.Failed
+            }
+            fileSystem.delete(archive, mustExist = true)
+            ArchiveRemoval.Removed
+        }.getOrDefault(ArchiveRemoval.Failed)
 
-    fun deleteComics(comicIds: Collection<Int>) {
-        comicIds.forEach { deleteComic(it) }
+    private fun isLocalDirectory(path: Path): Boolean {
+        val metadata = fileSystem.metadata(path)
+        return metadata.isDirectory && metadata.symlinkTarget == null && fileSystem.canonicalize(path) == path
     }
 
-    fun comicTitle(comicId: Int): String {
-        val titleFile = comicDirPath(comicId) / COMIC_TITLE_FILE
+    fun comicTitle(comicId: Int): String = readComicTitle(comicId, comicDirPath(comicId))
+
+    private fun readComicTitle(comicId: Int, comicDir: Path): String {
+        val titleFile = comicDir / COMIC_TITLE_FILE
         return runCatching {
             if (fileSystem.exists(titleFile)) {
                 readText(titleFile).trim()
             } else {
                 ""
             }
-        }.getOrNull().orEmpty().ifBlank { "JM$comicId" }
+        }.getOrNull().orEmpty().ifBlank { ComicSources.displayReference(comicId) }
     }
 
     fun exportAll(targetRoot: String): Boolean = runCatching {

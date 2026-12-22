@@ -7,6 +7,9 @@ import com.liar.jmcomicplus.data.repository.ComicRepository
 import com.liar.jmcomicplus.data.update.UpdateRepository
 import com.liar.jmcomicplus.data.update.UpdateState
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class AppViewModel(
@@ -18,6 +21,11 @@ class AppViewModel(
 
     val updateState: StateFlow<UpdateState> = updateRepository.state
 
-    // 「Y生漫画」为独立应用，不使用原项目（JMComicPlus）的更新源，故不做自动更新检查，
-    // 避免误弹更新页并引导下载到其他应用。
+    init {
+        viewModelScope.launch {
+            settings.map { it.autoCheckUpdate }.distinctUntilChanged().collectLatest { enabled ->
+                if (enabled) updateRepository.checkForUpdate()
+            }
+        }
+    }
 }

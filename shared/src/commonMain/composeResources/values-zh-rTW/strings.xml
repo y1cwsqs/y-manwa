@@ -55,6 +55,8 @@
     <string name="bookshelf_delete_group_confirm_format">確定刪除群組「%1$s」嗎?漫畫不會被刪除,仍保留在「已收藏」中。</string>
     <string name="bookshelf_remove_favorites">移除收藏</string>
     <string name="bookshelf_remove_selected_format">將移除選取的 %1$d 部漫畫收藏,並同步移出全部分組。</string>
+    <string name="bookshelf_copy_title">複製漫畫名稱</string>
+    <string name="bookshelf_title_copied">已複製漫畫名稱</string>
     <string name="bookshelf_selected_count_format">已選擇 %1$d</string>
     <string name="bookshelf_select_all">全選</string>
     <string name="bookshelf_remove">移除</string>
@@ -116,9 +118,6 @@
     <string name="detail_characters">登場人物</string>
     <string name="detail_author">作者</string>
     <string name="detail_no_tags">暫無標籤</string>
-    <string name="detail_related_articles">相關文章</string>
-    <string name="detail_related_comics">相關漫畫</string>
-    <string name="detail_no_related_articles">暫無相關文章</string>
     <string name="detail_no_related_comics">暫無相關漫畫</string>
     <string name="detail_view_format">查看%1$s</string>
     <string name="detail_watch_format">觀看%1$s</string>
@@ -157,6 +156,9 @@
     <string name="login_username">使用者名稱</string>
     <string name="login_password">密碼</string>
     <string name="login_button">登入</string>
+    <string name="login_register">註冊帳號</string>
+    <string name="login_register_title">註冊禁漫帳號</string>
+    <string name="login_register_hint">請依照官網提示完成註冊和驗證，然後返回 App 登入。</string>
     <string name="login_later">暫不登入</string>
     <string name="login_empty_hint">請輸入使用者名稱和密碼</string>
 
@@ -194,6 +196,8 @@
     <string name="reader_settings_title">閱讀設定</string>
     <string name="reader_previous_chapter">上一章</string>
     <string name="reader_next_chapter">下一章</string>
+    <string name="chapter_order_ascending">升序</string>
+    <string name="chapter_order_descending">降序</string>
     <string name="reader_read_mode">閱讀模式</string>
     <string name="reader_background">閱讀背景</string>
     <string name="reader_double_tap_zoom">雙擊放大</string>
@@ -287,7 +291,19 @@
     <string name="palette_brown">棕色</string>
     <string name="palette_bluegray">藍灰</string>
 
-    <string name="update_check_failed_hint">請檢查網路後重試</string>
+    <string name="update_check_failed_hint">暫時無法檢查 GitHub 發布，請檢查網路或稍後重試。</string>
+    <string name="update_server_status">GitHub API 傳回 HTTP %1$d，請稍後重試。</string>
+    <string name="update_rate_limited">GitHub 限制了匿名請求，請稍後重試或前往發布頁面。</string>
+    <string name="update_no_stable_release">GitHub 尚未發布穩定版本</string>
+    <string name="update_no_compatible_asset">沒有包含合格 Android ARM64 安裝套件的穩定版本</string>
+    <string name="update_home_notice">發現新版本 %1$s，可在「我的」檢查更新。</string>
+    <string name="update_download_untrusted">下載轉址到不受信任的位址，已停止安裝。</string>
+    <string name="update_download_invalid_apk">下載的安裝套件不完整或無法解析。</string>
+    <string name="update_install_wrong_package">安裝套件的套件名稱與目前的應用程式不同。</string>
+    <string name="update_install_not_newer">安裝套件的版本代碼未高於目前的應用程式。</string>
+    <string name="update_install_wrong_signature">安裝套件的簽署憑證與目前的應用程式不一致。</string>
+    <string name="update_install_permission">請在 Android 設定中允許本應用程式「安裝未知應用程式」，然後重試。安裝仍需系統確認。</string>
+    <string name="update_install_unavailable">無法開啟 Android 系統安裝程式。</string>
 
     <string name="update_check_failed">檢查更新失敗</string>
     <string name="update_retry">重新檢查</string>
@@ -371,7 +387,9 @@
     <string name="settings_export_done">匯出完成</string>
     <string name="settings_export_failed">匯出失敗</string>
     <string name="settings_concurrent_downloads">同時下載數量</string>
+    <string name="settings_images_per_chapter">每話圖片並發數</string>
     <string name="settings_speed_limit">下載速度限制</string>
+    <string name="settings_speed_unlimited">不限速</string>
     <string name="daily_streak_days">已連續簽到 %1$d 天</string>
     <string name="daily_weekday_labels">一二三四五六日</string>
     <string name="daily_cycle_title">本輪連續簽到獎勵</string>

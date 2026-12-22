@@ -64,7 +64,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -77,8 +76,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -154,7 +151,6 @@ import com.liar.jmcomicplus.generated.resources.detail_login_comment_hint
 import com.liar.jmcomicplus.generated.resources.detail_no_chapters
 import com.liar.jmcomicplus.generated.resources.detail_no_more_reviews
 import com.liar.jmcomicplus.generated.resources.detail_no_overview
-import com.liar.jmcomicplus.generated.resources.detail_no_related_articles
 import com.liar.jmcomicplus.generated.resources.detail_no_related_comics
 import com.liar.jmcomicplus.generated.resources.detail_no_reviews
 import com.liar.jmcomicplus.generated.resources.detail_no_staff
@@ -165,8 +161,6 @@ import com.liar.jmcomicplus.generated.resources.detail_overview_title
 import com.liar.jmcomicplus.generated.resources.detail_post_comment
 import com.liar.jmcomicplus.generated.resources.detail_rating
 import com.liar.jmcomicplus.generated.resources.detail_related
-import com.liar.jmcomicplus.generated.resources.detail_related_articles
-import com.liar.jmcomicplus.generated.resources.detail_related_comics
 import com.liar.jmcomicplus.generated.resources.detail_replies_count_format
 import com.liar.jmcomicplus.generated.resources.detail_reply
 import com.liar.jmcomicplus.generated.resources.detail_reply_comment
@@ -189,10 +183,19 @@ import com.liar.jmcomicplus.generated.resources.detail_characters
 import com.liar.jmcomicplus.generated.resources.detail_uploader
 import com.liar.jmcomicplus.di.AppContainer
 import com.liar.jmcomicplus.ui.widget.other.LocalToastHost
+import com.liar.jmcomicplus.ui.wallpaper.wallpaperPageColor
 import org.jetbrains.compose.resources.stringResource
 import com.liar.jmcomicplus.ui.components.ChecklistItem
 import com.liar.jmcomicplus.ui.components.ChecklistSheet
+import com.liar.jmcomicplus.ui.components.ChapterOrderButton
+import com.liar.jmcomicplus.data.model.inCatalogOrder
+import com.liar.jmcomicplus.data.network.ComicSources
+import com.liar.jmcomicplus.data.network.nhentai.nhentaiGalleryId
+import com.liar.jmcomicplus.data.network.wnacg.wnacgAlbumId
+import com.liar.jmcomicplus.ui.manwa.nhentaiTagLabel
+import com.liar.jmcomicplus.ui.manwa.nhentaiTagQuery
 import com.liar.jmcomicplus.ui.components.ComicCover
+import com.liar.jmcomicplus.ui.components.comicCoverModel
 import com.liar.jmcomicplus.ui.components.ContainedLoading
 import com.liar.jmcomicplus.ui.widget.modifier.drawHorizontalStroke
 import kotlinx.coroutines.launch
@@ -231,6 +234,7 @@ fun DetailScreen(
     onRequireLogin: () -> Unit,
     onOpenRelated: (Int) -> Unit,
     onSearchTag: (String) -> Unit,
+    onOpenOfficialReader: (() -> Unit)? = null,
 
     onStartExitFlight: (JmComic, Rect, Rect) -> Unit,
     modifier: Modifier = Modifier,
@@ -257,7 +261,8 @@ fun DetailScreen(
         return
     }
     val displayComic = current
-    var relatedMode by rememberSaveable(comicId) { mutableIntStateOf(0) }
+    val isNhentai = nhentaiGalleryId(comicId.toLong()) != null
+    val showSiteReactions = !isNhentai && onOpenOfficialReader == null
     var showCommentSheet by rememberSaveable(comicId) { mutableStateOf(false) }
     var showFavoriteSheet by rememberSaveable(comicId) { mutableStateOf(false) }
     var showDownloadSheet by rememberSaveable(comicId) { mutableStateOf(false) }
@@ -274,10 +279,18 @@ fun DetailScreen(
     }
 
     var selectedTab by rememberSaveable(comicId) { mutableIntStateOf(0) }
+    val visibleTabIds = remember(showSiteReactions) {
+        if (!showSiteReactions) listOf(TAB_INFO, TAB_STAFF, TAB_CATALOG, TAB_RELATED)
+        else listOf(TAB_INFO, TAB_STAFF, TAB_CATALOG, TAB_REVIEWS, TAB_RELATED)
+    }
     val density = LocalDensity.current
     val tabSwipeThreshold = with(density) { 72.dp.toPx() }
     val statusBarTopPx = WindowInsets.statusBars.getTop(density)
     val listState = rememberLazyListState()
+    val chapterCatalogDescending by viewModel.chapterCatalogDescending.collectAsStateWithLifecycle()
+    val catalogChapters = remember(displayComic.chapters, chapterCatalogDescending) {
+        displayComic.chapters.inCatalogOrder(chapterCatalogDescending)
+    }
 
     LaunchedEffect(selectedTab, comicId) {
         if (selectedTab == TAB_REVIEWS) {
@@ -287,7 +300,7 @@ fun DetailScreen(
 
     LaunchedEffect(showFavoriteSheet) {
         if (showFavoriteSheet) {
-            checkedFavorite = displayComic.isFavorite
+            checkedFavorite = true // Confirming an unopened favorite adds it; uncheck to remove it.
             checkedGroupIds = viewModel.bookshelfGroupIdsOfComic(displayComic.id)
         }
     }
@@ -375,7 +388,8 @@ fun DetailScreen(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer { alpha = detailAlpha },
-        color = MaterialTheme.colorScheme.background,
+        color = wallpaperPageColor(MaterialTheme.colorScheme.background),
+        contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -391,7 +405,7 @@ fun DetailScreen(
                     .widthIn(max = 940.dp)
                     .fillMaxHeight()
                     .mouseDragScroll(Orientation.Vertical, listState)
-                    .pointerInput(selectedTab) {
+                    .pointerInput(selectedTab, visibleTabIds) {
                         var dragDistance = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { dragDistance = 0f },
@@ -401,10 +415,9 @@ fun DetailScreen(
                             },
                             onDragEnd = {
                                 if (abs(dragDistance) >= tabSwipeThreshold) {
-                                    selectedTab = when {
-                                        dragDistance < 0f -> (selectedTab + 1).coerceAtMost(TAB_RELATED)
-                                        else -> (selectedTab - 1).coerceAtLeast(TAB_INFO)
-                                    }
+                                    val index = visibleTabIds.indexOf(selectedTab).coerceAtLeast(0)
+                                    val offset = if (dragDistance < 0f) 1 else -1
+                                    selectedTab = visibleTabIds[(index + offset).coerceIn(visibleTabIds.indices)]
                                 }
                             },
                         )
@@ -429,18 +442,17 @@ fun DetailScreen(
                             isFavorite = displayComic.isFavorite,
                             isLiked = displayComic.isLiked,
                             onFavoriteClick = { showFavoriteSheet = true },
-                            onDownloadClick = {
-                                checkedChapterIds = emptySet()
-                                showDownloadSheet = true
+                            onDownloadClick = if (onOpenOfficialReader != null && displayComic.chapters.isEmpty()) null else {
+                                { checkedChapterIds = emptySet(); showDownloadSheet = true }
                             },
-                            onToggleLike = viewModel::toggleLike,
+                            onToggleLike = if (showSiteReactions) viewModel::toggleLike else null,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
                     item(key = "tabs") {
                         PrimaryScrollableTabRow(
                             modifier = Modifier.padding(horizontal = 16.dp),
-                            selectedTabIndex = selectedTab,
+                            selectedTabIndex = visibleTabIds.indexOf(selectedTab).coerceAtLeast(0),
                             edgePadding = 0.dp,
                         ) {
                             Tab(
@@ -468,7 +480,7 @@ fun DetailScreen(
                                     }
                                 },
                             )
-                            Tab(
+                            if (showSiteReactions) Tab(
                                 selected = selectedTab == TAB_REVIEWS,
                                 onClick = { selectedTab = TAB_REVIEWS },
                                 text = {
@@ -513,7 +525,8 @@ fun DetailScreen(
                                     DetailSection(title = stringResource(Res.string.detail_tags)) {
                                         DetailTags(
                                             tags = displayComic.tagList,
-                                            onTagClick = onSearchTag,
+                                            onTagClick = { raw -> onSearchTag(if (isNhentai) nhentaiTagQuery(raw) else raw) },
+                                            tagLabel = { raw -> if (isNhentai) nhentaiTagLabel(raw) else raw },
                                         )
                                     }
                                 }
@@ -527,14 +540,24 @@ fun DetailScreen(
                             }
                         }
                         selectedTab == TAB_CATALOG -> {
-                            if (displayComic.chapters.isEmpty()) {
+                            if (catalogChapters.isEmpty()) {
                                 item(key = "chapters-empty") {
-                                    EmptyHint(stringResource(Res.string.detail_no_chapters))
+                                    EmptyHint(if (onOpenOfficialReader != null) "此来源暂不支持原生阅读，阅读请使用官网。"
+                                        else stringResource(Res.string.detail_no_chapters))
                                 }
                             } else {
+                                if (catalogChapters.size > 1) {
+                                    item(key = "chapter-sort") {
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                                            ChapterOrderButton(chapterCatalogDescending) {
+                                                viewModel.setChapterCatalogDescending(!chapterCatalogDescending)
+                                            }
+                                        }
+                                    }
+                                }
                                 itemsIndexed(
-                                    displayComic.chapters,
-                                    key = { index, _ -> index },
+                                    catalogChapters,
+                                    key = { index, chapter -> "chapter-${chapter.id}:$index" },
                                 ) { _, chapter ->
                                     ChapterRow(
                                         chapter = chapter,
@@ -549,8 +572,6 @@ fun DetailScreen(
                         }
                         selectedTab == TAB_RELATED -> item(key = "related") {
                             RelatedSection(
-                                mode = relatedMode,
-                                onModeChange = { relatedMode = it },
                                 relatedComics = displayComic.relatedComics,
                                 onComicClick = { related -> onOpenRelated(related.id) },
                                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -613,7 +634,7 @@ fun DetailScreen(
             }
 
             AnimatedVisibility(
-                visible = displayComic.chapters.isNotEmpty(),
+                visible = displayComic.chapters.isNotEmpty() || (onOpenOfficialReader != null && !uiState.isLoading && !uiState.isError),
                 enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it / 2 }),
                 exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { it / 2 }),
                 modifier = Modifier
@@ -624,14 +645,14 @@ fun DetailScreen(
                     ),
             ) {
                 ExtendedFloatingActionButton(
-                    onClick = readFirstChapter,
+                    onClick = if (displayComic.chapters.isNotEmpty()) readFirstChapter else onOpenOfficialReader ?: {},
                     icon = {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = null,
                         )
                     },
-                    text = { Text(stringResource(Res.string.detail_start_reading)) },
+                    text = { Text(if (displayComic.chapters.isEmpty()) "打开官网阅读" else stringResource(Res.string.detail_start_reading)) },
                 )
             }
 
@@ -748,7 +769,7 @@ fun DetailScreen(
                         ChecklistItem(
                             key = chapter.id,
                             title = chapter.title,
-                            subtitle = "JM${chapter.id}",
+                            subtitle = if (chapter.id > 0) "JM${chapter.id}" else null,
                             checked = chapter.id in checkedChapterIds,
                             onClick = {
                                 checkedChapterIds =
@@ -803,7 +824,7 @@ private fun DetailLoadingWhole(onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(wallpaperPageColor(MaterialTheme.colorScheme.background)),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -825,7 +846,7 @@ private fun DetailFailureWhole(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(wallpaperPageColor(MaterialTheme.colorScheme.background))
             .padding(32.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -899,7 +920,7 @@ private fun MangaInfoBox(
 
         if (showCover && comic.coverUrl.isNotBlank()) {
             SubcomposeAsyncImage(
-                model = comic.coverUrl,
+                model = comicCoverModel(comic),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -978,12 +999,10 @@ private fun MangaInfoBox(
                 InfoRow(
                     icon = Icons.Outlined.Info,
                     text = if (comic.id < 0) {
-                        val sourceName = when {
-                            comic.id <= -3_000_000 -> "MangaBall"
-                            comic.id <= -2_000_000 -> "Manga18FX"
-                            else -> "漫蛙"
-                        }
-                        "$sourceName · ${-comic.id}"
+                        val sourceName = ComicSources.forComicId(comic.id).title
+                        val galleryId = nhentaiGalleryId(comic.id.toLong())
+                        if (galleryId != null) "$sourceName · #$galleryId"
+                        else "$sourceName · ${wnacgAlbumId(comic.id.toLong()) ?: -comic.id}"
                     } else {
                         stringResource(Res.string.detail_created_format, comic.id, formatEpochDate(comic.createdAt))
                     },
@@ -1024,8 +1043,8 @@ private fun MangaActionRow(
     isFavorite: Boolean,
     isLiked: Boolean,
     onFavoriteClick: () -> Unit,
-    onDownloadClick: () -> Unit,
-    onToggleLike: () -> Unit,
+    onDownloadClick: (() -> Unit)?,
+    onToggleLike: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier = modifier.fillMaxWidth()) {
@@ -1039,13 +1058,13 @@ private fun MangaActionRow(
             },
             onClick = onFavoriteClick,
         )
-        MangaActionButton(
+        if (onDownloadClick != null) MangaActionButton(
             title = stringResource(Res.string.detail_download),
             icon = Icons.Outlined.Download,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             onClick = onDownloadClick,
         )
-        MangaActionButton(
+        if (onToggleLike != null) MangaActionButton(
             title = if (isLiked) stringResource(Res.string.detail_liked) else stringResource(Res.string.detail_like),
             icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
             color = if (isLiked) {
@@ -1197,6 +1216,7 @@ private fun StaffItem(title: String, tags: List<String>) {
 private fun DetailTags(
     tags: List<String>,
     onTagClick: (String) -> Unit = {},
+    tagLabel: (String) -> String = { it },
 ) {
     if (tags.isEmpty()) {
         Text(
@@ -1214,17 +1234,14 @@ private fun DetailTags(
         tags.forEach { tag ->
             AssistChip(
                 onClick = { onTagClick(tag) },
-                label = { Text(tag) },
+                label = { Text(tagLabel(tag)) },
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RelatedSection(
-    mode: Int,
-    onModeChange: (Int) -> Unit,
     relatedComics: List<RelatedComic>,
     onComicClick: (RelatedComic) -> Unit,
     modifier: Modifier = Modifier,
@@ -1233,23 +1250,7 @@ private fun RelatedSection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            listOf(stringResource(Res.string.detail_related_articles), stringResource(Res.string.detail_related_comics)).forEachIndexed { index, label ->
-                SegmentedButton(
-                    selected = mode == index,
-                    onClick = { onModeChange(index) },
-                    shape = when (index) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShape
-                        else -> ButtonGroupDefaults.connectedTrailingButtonShape
-                    },
-                    label = { Text(label) },
-                )
-            }
-        }
-
-        if (mode == 0) {
-            EmptyHint(stringResource(Res.string.detail_no_related_articles))
-        } else if (relatedComics.isEmpty()) {
+        if (relatedComics.isEmpty()) {
             EmptyHint(stringResource(Res.string.detail_no_related_comics))
         } else {
             relatedComics.forEach { related ->
@@ -1286,7 +1287,7 @@ private fun RelatedComicCard(
         ) {
             if (related.coverUrl.isNotBlank()) {
                 SubcomposeAsyncImage(
-                    model = related.coverUrl,
+                    model = comicCoverModel(JmComic(id = related.id, name = related.name, coverUrl = related.coverUrl)),
                     contentDescription = related.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -1315,7 +1316,7 @@ private fun RelatedComicCard(
                 )
             }
             Text(
-                text = "JM${related.id}",
+                text = ComicSources.displayReference(related.id),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -1380,11 +1381,13 @@ private fun ChapterRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = "JM${chapter.id}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (chapter.id > 0) {
+                Text(
+                    text = "JM${chapter.id}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

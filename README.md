@@ -45,7 +45,7 @@ JMComicPlus 是一个基于 Compose Multiplatform 开发的 JMComic 第三方客
 
 ### 公开构建与旧版迁移
 
-- 公开 APK 不包含个人订阅或私用 APK。公开构建下载固定版本的 Mihomo 官方 ARM64 内核，核验校验值并附许可证与对应源码。订阅需要用户在本机自行配置，包子漫画仍可直连。开发者在干净工作树构建前先执行 `python3 tools/fetch_public_core.py`，详见 [内核来源说明](docs/MIHOMO.md)。
+- 发行版按维护者授权包含原默认订阅，用户手动设置的订阅优先。包子漫画、MangaBall 和嬉皮原生目录均使用内置代理。公开构建下载固定版本的 Mihomo 官方 ARM64 内核，核验校验值并附许可证与对应源码。开发者在干净工作树构建前先执行 `python3 tools/fetch_public_core.py`，详见 [内核来源说明](docs/MIHOMO.md)。
 - 只有同包名、同发布签名且 `versionCode` 更高的 APK 才能覆盖安装。早期调试签名版若与正式签名不同，先按现有功能备份所需资料，再考虑迁移；不要为测试直接卸载旧版，卸载可能清除应用数据。
 - 维护者发布前请阅读 [`docs/ANDROID_RELEASE.md`](docs/ANDROID_RELEASE.md)。推送源码不会自动公开 APK；稳定版发布后，用户在下次打开 App 或手动检查时可看到更新，App 不会静默安装。
 

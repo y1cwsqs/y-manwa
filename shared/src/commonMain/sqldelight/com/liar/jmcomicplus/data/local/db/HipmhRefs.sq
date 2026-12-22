@@ -1,0 +1,16 @@
+CREATE TABLE hipmh_ref (
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id BETWEEN 1 AND 99999999),
+    kind INTEGER NOT NULL CHECK (kind IN (0, 1)),
+    ref TEXT NOT NULL,
+    parent_ref TEXT NOT NULL CHECK ((kind = 0 AND parent_ref = '') OR (kind = 1 AND parent_ref <> '')),
+    UNIQUE (kind, ref, parent_ref)
+);
+
+putHipmhRef:
+INSERT OR IGNORE INTO hipmh_ref(kind, ref, parent_ref) VALUES (?, ?, ?);
+
+findHipmhId:
+SELECT id FROM hipmh_ref WHERE kind = ? AND ref = ? AND parent_ref = ?;
+
+findHipmhRef:
+SELECT ref, parent_ref AS parentRef FROM hipmh_ref WHERE kind = ? AND id = ?;

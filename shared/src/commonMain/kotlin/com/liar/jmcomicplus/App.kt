@@ -141,6 +141,8 @@ private sealed interface StartupStage {
 // These sources' existing clients cannot operate without the built-in proxy.
 private val sourcesRequiringBuiltInProxy = setOf(
     ComicSources.BAOZI,
+    ComicSources.HIPMH,
+    ComicSources.MANGABALL,
     ComicSources.MANGA18FX,
     ComicSources.WNACG,
     ComicSources.NICECAT,

@@ -2,6 +2,10 @@ package com.liar.jmcomicplus.data.network
 
 import com.liar.jmcomicplus.data.network.baozi.BaoziApi
 import com.liar.jmcomicplus.data.network.baozi.isBaoziId
+import com.liar.jmcomicplus.data.network.hipmh.HipmhApi
+import com.liar.jmcomicplus.data.network.hipmh.isHipmhId
+import com.liar.jmcomicplus.data.network.mangaball.MangaBallApi
+import com.liar.jmcomicplus.data.network.mangaball.isMangaBallId
 import com.liar.jmcomicplus.data.network.manga18fx.Manga18fxApi
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
 import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
@@ -25,7 +29,8 @@ import com.liar.jmcomicplus.data.network.wnacg.wnacgAlbumId
  * - NiceCat：**-300000001 ~ -399999999**，本地持久映射到官网作品 ID
  * - NoyAcg：**-400000001 ~ -499999999**，保留站点漫画编号
  * - 包子漫画：**-500000001 ~ -599999999**，本地持久映射作品和章节地址
- * - 其他源（MangaBall / 嬉皮）尚未实现，暂不注册
+ * - 嬉皮漫画：**-600000001 ~ -699999999**，本地持久映射作品和章节编号
+ * - MangaBall：**-700000001 ~ -799999999**，本地持久映射作品和章节编号
  */
 object ComicSources {
 
@@ -37,6 +42,8 @@ object ComicSources {
     const val NICECAT = "nicecat"
     const val NOYMANGA = "noymanga"
     const val BAOZI = "baozimh"
+    const val HIPMH = "hipmh"
+    const val MANGABALL = "mangaball"
 
     private val MANGA18FX_COMIC_RANGE = -2_999_999..-2_000_000
     private val MANGA18FX_CHAPTER_RANGE = -2_999_999L..-2_000_000L
@@ -54,6 +61,8 @@ object ComicSources {
         NICECAT -> NiceCatApi
         NOYMANGA -> NoyMangaApi
         BAOZI -> BaoziApi
+        HIPMH -> HipmhApi
+        MANGABALL -> MangaBallApi
         else -> null
     }
 
@@ -65,6 +74,8 @@ object ComicSources {
         isNiceCatId(comicId.toLong()) -> NICECAT
         noyMangaBookId(comicId.toLong()) != null -> NOYMANGA
         isBaoziId(comicId.toLong()) -> BAOZI
+        isHipmhId(comicId.toLong()) -> HIPMH
+        isMangaBallId(comicId.toLong()) -> MANGABALL
         comicId < 0 -> MANWA
         else -> JM
     }
@@ -85,6 +96,8 @@ object ComicSources {
         isNiceCatId(chapterId) -> NiceCatApi
         noyMangaBookId(chapterId) != null -> NoyMangaApi
         isBaoziId(chapterId) -> BaoziApi
+        isHipmhId(chapterId) -> HipmhApi
+        isMangaBallId(chapterId) -> MangaBallApi
         chapterId < 0 -> ManwaApi
         else -> JmSourceApi
     }

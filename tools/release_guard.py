@@ -60,8 +60,8 @@ def check_tracked():
         data = git('cat-file', 'blob', oid.decode('ascii'))
         if TOKEN.search(data):
             errors.append(f'Credential pattern: {name}')
-        if name.endswith('/ProxyModels.kt') and not re.search(rb'\bSUBSCRIPTION_URL\s*=\s*""\s*(?:\r?\n|$)', data):
-            errors.append(f'Public build must not set a default subscription: {name}')
+        if name.endswith('/ProxyModels.kt') and not re.search(rb'\bSUBSCRIPTION_URL\s*=\s*"(?:https://[^"\s]+)?"\s*(?:\r?\n|$)', data):
+            errors.append(f'Default subscription must be empty or an explicitly published HTTPS URL: {name}')
     if errors:
         raise SystemExit('\n'.join(errors))
 

@@ -262,7 +262,10 @@ fun DetailScreen(
     }
     val displayComic = current
     val isNhentai = nhentaiGalleryId(comicId.toLong()) != null
-    val showSiteReactions = !isNhentai && onOpenOfficialReader == null
+    val sourceKey = ComicSources.keyForComicId(comicId)
+    val nativeReadingAvailable = sourceKey != ComicSources.HIPMH
+    val showSiteReactions = !isNhentai && onOpenOfficialReader == null &&
+        sourceKey !in setOf(ComicSources.HIPMH, ComicSources.MANGABALL)
     var showCommentSheet by rememberSaveable(comicId) { mutableStateOf(false) }
     var showFavoriteSheet by rememberSaveable(comicId) { mutableStateOf(false) }
     var showDownloadSheet by rememberSaveable(comicId) { mutableStateOf(false) }
@@ -442,7 +445,7 @@ fun DetailScreen(
                             isFavorite = displayComic.isFavorite,
                             isLiked = displayComic.isLiked,
                             onFavoriteClick = { showFavoriteSheet = true },
-                            onDownloadClick = if (onOpenOfficialReader != null && displayComic.chapters.isEmpty()) null else {
+                            onDownloadClick = if (!nativeReadingAvailable || (onOpenOfficialReader != null && displayComic.chapters.isEmpty())) null else {
                                 { checkedChapterIds = emptySet(); showDownloadSheet = true }
                             },
                             onToggleLike = if (showSiteReactions) viewModel::toggleLike else null,
@@ -540,6 +543,11 @@ fun DetailScreen(
                             }
                         }
                         selectedTab == TAB_CATALOG -> {
+                            if (!nativeReadingAvailable) {
+                                item(key = "native-reading-unavailable") {
+                                    EmptyHint("此来源已接入原生作品与章节目录，暂不支持原生章节阅读。")
+                                }
+                            }
                             if (catalogChapters.isEmpty()) {
                                 item(key = "chapters-empty") {
                                     EmptyHint(if (onOpenOfficialReader != null) "此来源暂不支持原生阅读，阅读请使用官网。"
@@ -562,6 +570,7 @@ fun DetailScreen(
                                     ChapterRow(
                                         chapter = chapter,
                                         isUnread = chapter.id !in readChapterIds,
+                                        enabled = nativeReadingAvailable,
                                         onClick = {
                                             onStartReading(comicId.toLong(), chapter.id)
                                         },
@@ -634,7 +643,7 @@ fun DetailScreen(
             }
 
             AnimatedVisibility(
-                visible = displayComic.chapters.isNotEmpty() || (onOpenOfficialReader != null && !uiState.isLoading && !uiState.isError),
+                visible = nativeReadingAvailable && (displayComic.chapters.isNotEmpty() || (onOpenOfficialReader != null && !uiState.isLoading && !uiState.isError)),
                 enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it / 2 }),
                 exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { it / 2 }),
                 modifier = Modifier
@@ -1345,13 +1354,14 @@ private fun ChapterRow(
     isUnread: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,

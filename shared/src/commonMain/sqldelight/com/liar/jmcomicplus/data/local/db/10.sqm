@@ -1,0 +1,7 @@
+CREATE TABLE manga_ball_ref (
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id BETWEEN 1 AND 99999999),
+    kind INTEGER NOT NULL CHECK (kind IN (0, 1)),
+    remote_id TEXT NOT NULL CHECK (length(remote_id) = 24),
+    parent_ref TEXT NOT NULL CHECK ((kind = 0 AND parent_ref = '') OR (kind = 1 AND length(parent_ref) = 24)),
+    UNIQUE (kind, remote_id, parent_ref)
+);

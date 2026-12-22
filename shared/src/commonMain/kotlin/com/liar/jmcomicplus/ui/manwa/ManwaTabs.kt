@@ -60,9 +60,10 @@ val manwaTagTabs: List<ManwaTab> = manwaTagOptions.map { (tag, label) ->
     ManwaTab(key = "tag-$tag", label = label, sort = "-1", tag = tag)
 }
 
-/** MangaBall 顶部导航：slug 与网站 /genres 页实际分类对齐（中文名）。 */
+/** MangaBall public API categories and tags. */
 val mangaballTabs: List<ManwaTab> = listOf(
     ManwaTab(key = "home", label = "首页", sort = "-1", tag = "home"),
+    ManwaTab(key = "popular", label = "热门", sort = "", tag = "popular"),
     ManwaTab(key = "hentai", label = "成人动漫", sort = "-1", tag = "hentai"),
     ManwaTab(key = "school-life", label = "校园", sort = "-1", tag = "school-life"),
     ManwaTab(key = "supernatural", label = "超自然", sort = "-1", tag = "supernatural"),
@@ -124,15 +125,15 @@ internal val baoziTabs = listOf(
     ManwaTab(key = "latest", label = "最新上架", sort = "", tag = "latest"),
 )
 
-/** 嬉皮漫画顶部导航：映射 /v1/home 的首页分区。 */
+/** 嬉皮公开目录与排行。 */
 val hipmhTabs: List<ManwaTab> = listOf(
-    ManwaTab(key = "home", label = "推荐", sort = "-1", tag = "home"),
-    ManwaTab(key = "korean", label = "高分韩漫", sort = "-1", tag = "korean"),
-    ManwaTab(key = "recent", label = "最近更新", sort = "-1", tag = "recent"),
-    ManwaTab(key = "new", label = "新作上架", sort = "-1", tag = "new"),
-    ManwaTab(key = "completed", label = "完结推荐", sort = "-1", tag = "completed"),
-    ManwaTab(key = "popular", label = "人气排行", sort = "-1", tag = "popular"),
-    ManwaTab(key = "weekly", label = "本周热门", sort = "-1", tag = "weekly"),
+    ManwaTab(key = "home", label = "推荐", sort = "", tag = "home"),
+    ManwaTab(key = "weekly", label = "本周热门", sort = "", tag = "weekly"),
+    ManwaTab(key = "popular", label = "人气排行", sort = "", tag = "popular"),
+    ManwaTab(key = "latest", label = "最新上架", sort = "", tag = "latest"),
+    ManwaTab(key = "cn", label = "国漫", sort = "", tag = "cn"),
+    ManwaTab(key = "ko", label = "韩漫", sort = "", tag = "ko"),
+    ManwaTab(key = "completed", label = "完结", sort = "", tag = "completed"),
 )
 
 /**

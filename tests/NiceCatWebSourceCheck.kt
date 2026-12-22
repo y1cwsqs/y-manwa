@@ -15,7 +15,9 @@ fun main() {
     check(contentSourceName(ComicSources.NICECAT) == "NiceCat")
     check(contentSourceEntries.filter { isOfficialWebSource(it.id) }.map { it.id }.toSet() == setOf(PICA_WEB_SOURCE))
     check(ComicSources.registered(BAOZI_MANGA_SOURCE)?.title == "包子漫画")
-    for (id in listOf(PICA_WEB_SOURCE, "mangaball", "hipmh", "unknown")) check(ComicSources.registered(id) == null)
+    check(ComicSources.registered(ComicSources.HIPMH)?.title == "嬉皮漫画")
+    check(ComicSources.registered(ComicSources.MANGABALL)?.title == "MangaBall")
+    for (id in listOf(PICA_WEB_SOURCE, "unknown")) check(ComicSources.registered(id) == null)
     check(NiceCatSection.entries.map { it.url } == listOf(
         "https://web.nicecat.cc/",
         "https://web.nicecat.cc/comic/category/list/2",

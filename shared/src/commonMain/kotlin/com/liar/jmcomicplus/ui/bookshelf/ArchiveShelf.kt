@@ -73,8 +73,10 @@ import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ApiResult
 import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.network.baozi.BaoziApi
+import com.liar.jmcomicplus.data.network.hipmh.HipmhApi
 import com.liar.jmcomicplus.data.network.httpClient
 import com.liar.jmcomicplus.data.network.manga18fx.Manga18fxApi
+import com.liar.jmcomicplus.data.network.mangaball.MangaBallApi
 import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
 import com.liar.jmcomicplus.data.network.nicecat.NiceCatApi
 import com.liar.jmcomicplus.data.network.noymanga.NoyMangaApi
@@ -520,8 +522,14 @@ internal object ShelfCoverCache {
     fun has(id: Int): Boolean = images.containsKey(id) || failed.contains(id)
 
     suspend fun load(id: Int, url: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        val sourceKey = ComicSources.keyForComicId(id)
         val dir = dirPath
-        val file = dir?.let { it / "cover_$id.img" }
+        val file = dir?.let {
+            when (sourceKey) {
+                ComicSources.HIPMH, ComicSources.MANGABALL -> it / "cover_${sourceKey}_$id.img"
+                else -> it / "cover_$id.img"
+            }
+        }
         if (dir != null && file != null && fileSystem.exists(file)) {
             val cached = runCatching {
                 fileSystem.source(file).buffer().use { it.readByteArray() }
@@ -533,12 +541,14 @@ internal object ShelfCoverCache {
             runCatching { fileSystem.delete(file) }
         }
 
-        val bytes: ByteArray = when (ComicSources.keyForComicId(id)) {
+        val bytes: ByteArray = when (sourceKey) {
             ComicSources.NHENTAI -> (NhentaiApi.loadImageBytes(url) as? ApiResult.Success)?.data ?: return@withContext null
             ComicSources.MANGA18FX -> Manga18fxApi.imageBytes(url)
             ComicSources.NICECAT -> NiceCatApi.imageBytes(url)
             ComicSources.NOYMANGA -> NoyMangaApi.imageBytes(url)
             ComicSources.BAOZI -> BaoziApi.imageBytes(url)
+            ComicSources.HIPMH -> HipmhApi.imageBytes(url)
+            ComicSources.MANGABALL -> MangaBallApi.imageBytes(url)
             else -> client.get(url).body()
         }
         if (dir != null && file != null) {

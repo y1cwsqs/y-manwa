@@ -262,12 +262,11 @@ actual object ProxyController {
             val shouldRestart = startStopMutex.withLock {
                 _state.update { it.copy(busy = true, error = "") }
                 try {
-                    val local = localDefaultSubscriptionUrl()
-                    if (local != null) {
-                        // Only a personal debug build can supply a device-local default.
-                        return@withLock refreshSubscriptionLocked("", local)
+                    val default = defaultSubscriptionUrl()
+                    if (default != null) {
+                        return@withLock refreshSubscriptionLocked("", default)
                     }
-                    // There is no public default. Clear the request and stop using the old port.
+                    // A build without either default clears its local subscription on reset.
                     val enabled = setupStep("无法清除本机代理设置") {
                         repository.updateSettings {
                             it.copy(proxySubscriptionUrl = "", proxySelectedNode = "", proxyDefaultApplied = false)
@@ -434,12 +433,14 @@ actual object ProxyController {
 
     private fun workDir(): File = File(appContext().filesDir, "proxy")
 
-    // Only personal debug builds can provide this ignored asset. A public build has no default subscription.
     private fun resolveSubscriptionUrl(configured: String): String {
         val url = configured.trim()
         if (url.isNotEmpty()) return url
-        return localDefaultSubscriptionUrl() ?: throw ProxySetupException(ADD_SUBSCRIPTION)
+        return defaultSubscriptionUrl() ?: throw ProxySetupException(ADD_SUBSCRIPTION)
     }
+
+    private fun defaultSubscriptionUrl(): String? = localDefaultSubscriptionUrl()
+        ?: ProxyDefaults.SUBSCRIPTION_URL.trim().takeIf { it.isNotEmpty() }
 
     private fun localDefaultSubscriptionUrl(): String? = setupStep("无法读取设备本地默认订阅") {
         try {

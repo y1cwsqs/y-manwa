@@ -80,6 +80,16 @@ fun ManwaProfileScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            ComicSources.HIPMH -> Text(
+                "嬉皮漫画可浏览作品和章节目录，暂不支持原生章节阅读。收藏保存在本地书架，收藏与阅读历史均不与官网同步。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ComicSources.MANGABALL -> Text(
+                "MangaBall 在 App 内的收藏与阅读历史保存在本地书架，不与官网账号同步。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             PICA_WEB_SOURCE -> Text(
                 "在首页通过 App 内置代理打开网页，确认分流线路后再使用网页登录页。账号与书架不在 App 中同步。",
                 style = MaterialTheme.typography.bodyMedium,

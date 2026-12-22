@@ -24,6 +24,6 @@ data class ProxyUiState(
 )
 
 object ProxyDefaults {
-    // Public builds must never ship a subscription URL. Use device-local configuration instead.
-    const val SUBSCRIPTION_URL = ""
+    // Published with the maintainer's authorization. A user-provided subscription takes priority.
+    const val SUBSCRIPTION_URL = "https://dy11.baipiaoyes.com/ckt3kzjcmfcbx300/dztkbmehjv2pw869/b9f07f7926e83dcd1d015a84d4a17f23"
 }

@@ -168,6 +168,8 @@ import com.liar.jmcomicplus.ui.nicecat.noyMangaTabs
 import com.liar.jmcomicplus.ui.nicecat.noyMangaOfficialBook
 import com.liar.jmcomicplus.ui.nicecat.PicaWebHome
 import com.liar.jmcomicplus.ui.manwa.baoziTabs
+import com.liar.jmcomicplus.ui.manwa.hipmhTabs
+import com.liar.jmcomicplus.ui.manwa.mangaballTabs
 import com.liar.jmcomicplus.ui.settings.SettingsScreen
 import com.liar.jmcomicplus.ui.wallpaper.AppWallpaperLayer
 import com.liar.jmcomicplus.ui.wallpaper.LocalAppWallpaper
@@ -399,7 +401,8 @@ fun AppNavHost(
                         sourceSearchRequested = false
                         val route = when (settings.activeSource) {
                             ComicSources.JM -> Routes.CATEGORY
-                            ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI, ComicSources.NOYMANGA, ComicSources.BAOZI -> Routes.sourceBrowse(settings.activeSource)
+                            ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI, ComicSources.NOYMANGA,
+                            ComicSources.BAOZI, ComicSources.HIPMH, ComicSources.MANGABALL -> Routes.sourceBrowse(settings.activeSource)
                             else -> Routes.MANWA_CATEGORY
                         }
                         navController.navigate(route)
@@ -471,6 +474,8 @@ fun AppNavHost(
                         ComicSources.NICECAT -> niceCatTabs
                         ComicSources.NOYMANGA -> noyMangaTabs
                         ComicSources.BAOZI -> baoziTabs
+                        ComicSources.HIPMH -> hipmhTabs
+                        ComicSources.MANGABALL -> mangaballTabs
                         else -> allManwaTabs
                     },
                     searchScope = when (sourceId) {
@@ -1098,6 +1103,8 @@ private fun HomeTab(
                                 ComicSources.JM -> jm18Tabs
                                 ComicSources.NHENTAI -> nhentaiTabs
                                 ComicSources.BAOZI -> baoziTabs
+                                ComicSources.HIPMH -> hipmhTabs
+                                ComicSources.MANGABALL -> mangaballTabs
                                 else -> manwaMainTabs
                             },
                         )
@@ -1156,7 +1163,8 @@ private fun ProfileTab(
         ) {
             when (settings.activeSource) {
                 ComicSources.MANWA, ComicSources.JM, ComicSources.MANGA18FX, ComicSources.WNACG, ComicSources.NHENTAI,
-                ComicSources.NICECAT, ComicSources.NOYMANGA, PICA_WEB_SOURCE, BAOZI_MANGA_SOURCE -> ManwaProfileScreen(
+                ComicSources.NICECAT, ComicSources.NOYMANGA, PICA_WEB_SOURCE, BAOZI_MANGA_SOURCE,
+                ComicSources.HIPMH, ComicSources.MANGABALL -> ManwaProfileScreen(
                     onNavigateToSettings = onNavigateToSettings,
                     onCheckUpdate = onCheckUpdate,
                     onNavigateToAbout = onNavigateToAbout,

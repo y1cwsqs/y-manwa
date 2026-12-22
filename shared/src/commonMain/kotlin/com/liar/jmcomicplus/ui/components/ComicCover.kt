@@ -31,6 +31,8 @@ import coil3.request.Options
 import com.liar.jmcomicplus.data.model.JmComic
 import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.network.baozi.BaoziApi
+import com.liar.jmcomicplus.data.network.hipmh.HipmhApi
+import com.liar.jmcomicplus.data.network.mangaball.MangaBallApi
 import com.liar.jmcomicplus.data.network.nhentai.nhentaiGalleryId
 import com.liar.jmcomicplus.data.network.wnacg.WnacgApi
 import com.liar.jmcomicplus.data.network.wnacg.wnacgAlbumId
@@ -75,7 +77,8 @@ internal fun comicCoverModel(comic: JmComic, requestSize: IntSize? = null): Any 
     val isNhentai = nhentaiGalleryId(comic.id.toLong()) != null
     val sourceKey = ComicSources.keyForComicId(comic.id)
     val hasDedicatedFetcher = isNhentai || sourceKey == ComicSources.MANGA18FX || sourceKey == ComicSources.NICECAT ||
-        sourceKey == ComicSources.NOYMANGA || sourceKey == ComicSources.BAOZI
+        sourceKey == ComicSources.NOYMANGA || sourceKey == ComicSources.BAOZI ||
+        sourceKey == ComicSources.HIPMH || sourceKey == ComicSources.MANGABALL
     if (url.isBlank() || (!isWnacg && !hasDedicatedFetcher && requestSize == null)) return url
     val context = LocalPlatformContext.current
     return remember(url, requestSize, sourceKey, context) {
@@ -106,6 +109,16 @@ internal fun comicCoverModel(comic: JmComic, requestSize: IntSize? = null): Any 
                 memoryCacheKey("baozi-cover:$url")
                 fetcherFactory(BaoziCoverFetcher, BaoziCoverRef::class)
             }
+            if (sourceKey == ComicSources.HIPMH) {
+                data(HipmhCoverRef(url))
+                memoryCacheKey("hipmh-cover:$url")
+                fetcherFactory(HipmhCoverFetcher, HipmhCoverRef::class)
+            }
+            if (sourceKey == ComicSources.MANGABALL) {
+                data(MangaBallCoverRef(url))
+                memoryCacheKey("mangaball-cover:$url")
+                fetcherFactory(MangaBallCoverFetcher, MangaBallCoverRef::class)
+            }
             if (isWnacg) httpHeaders(
                 NetworkHeaders.Builder()
                     .set("Referer", WnacgApi.imageReferer)
@@ -122,6 +135,30 @@ private object BaoziCoverFetcher : Fetcher.Factory<BaoziCoverRef> {
     override fun create(data: BaoziCoverRef, options: Options, imageLoader: ImageLoader): Fetcher = Fetcher {
         SourceFetchResult(
             ImageSource(Buffer().write(BaoziApi.imageBytes(data.url)), options.fileSystem),
+            null,
+            DataSource.NETWORK,
+        )
+    }
+}
+
+private data class HipmhCoverRef(val url: String)
+
+private object HipmhCoverFetcher : Fetcher.Factory<HipmhCoverRef> {
+    override fun create(data: HipmhCoverRef, options: Options, imageLoader: ImageLoader): Fetcher = Fetcher {
+        SourceFetchResult(
+            ImageSource(Buffer().write(HipmhApi.imageBytes(data.url)), options.fileSystem),
+            null,
+            DataSource.NETWORK,
+        )
+    }
+}
+
+private data class MangaBallCoverRef(val url: String)
+
+private object MangaBallCoverFetcher : Fetcher.Factory<MangaBallCoverRef> {
+    override fun create(data: MangaBallCoverRef, options: Options, imageLoader: ImageLoader): Fetcher = Fetcher {
+        SourceFetchResult(
+            ImageSource(Buffer().write(MangaBallApi.imageBytes(data.url)), options.fileSystem),
             null,
             DataSource.NETWORK,
         )

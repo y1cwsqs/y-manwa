@@ -118,7 +118,7 @@ internal fun StartupLineScreen(sourceName: String, onBack: () -> Unit, onVerifie
                     ready && proxy.measuring -> "正在测速 · 可以先选节点"
                     ready -> "${orderedNodes.size} 个可选节点"
                     proxy.error.isNotBlank() -> "代理未连接"
-                    proxy.subscriptionUrl.isBlank() -> "代理未启动 · 可添加自己的 Clash 订阅"
+                    proxy.subscriptionUrl.isBlank() && ProxyDefaults.SUBSCRIPTION_URL.isBlank() -> "代理未启动 · 可添加自己的 Clash 订阅"
                     else -> "代理未连接"
                 },
                 modifier = Modifier.weight(1f),

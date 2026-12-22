@@ -37,9 +37,8 @@ val contentSourceEntries = listOf(
     ContentSourceEntry(ComicSources.NOYMANGA, "NoyAcg", NOYMANGA_HOST, available = true),
     ContentSourceEntry(BAOZI_MANGA_SOURCE, "包子漫画", BAOZI_MANGA_HOST, available = true),
     ContentSourceEntry(PICA_WEB_SOURCE, "哔咔漫画", PICA_WEB_HOST, available = true, webOnly = true),
-    // 以下两个仅有入口与 tab 定义，数据层未实现，标记为不可用（显示"即将上线"）。
-    ContentSourceEntry("mangaball", "MangaBall", "mangaball.com", available = false),
-    ContentSourceEntry("hipmh", "嬉皮漫画", "m.hipmh.com", available = false),
+    ContentSourceEntry(ComicSources.MANGABALL, "MangaBall", "mangaball.net", available = true),
+    ContentSourceEntry(ComicSources.HIPMH, "嬉皮漫画", "m.hipmh.com", available = true),
 )
 
 /** 按 id 查内容源名称，找不到时回退到漫蛙。 */

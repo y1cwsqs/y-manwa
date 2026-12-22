@@ -10,7 +10,9 @@ import com.liar.jmcomicplus.data.network.ComicSources
 import com.liar.jmcomicplus.data.network.JmSourceApi
 import com.liar.jmcomicplus.data.network.baozi.BaoziApi
 import com.liar.jmcomicplus.data.network.createDatabaseDriver
+import com.liar.jmcomicplus.data.network.hipmh.HipmhApi
 import com.liar.jmcomicplus.data.network.manga18fx.Manga18fxApi
+import com.liar.jmcomicplus.data.network.mangaball.MangaBallApi
 import com.liar.jmcomicplus.data.network.manwa.ManwaApi
 import com.liar.jmcomicplus.data.network.nhentai.NhentaiApi
 import com.liar.jmcomicplus.data.network.wnacg.WnacgApi
@@ -57,6 +59,8 @@ object AppContainer {
                     ManwaApi -> ManwaApi.downloadImageBytes(url)
                     Manga18fxApi -> Manga18fxApi.imageBytes(url)
                     BaoziApi -> BaoziApi.imageBytes(url)
+                    HipmhApi -> HipmhApi.imageBytes(url)
+                    MangaBallApi -> MangaBallApi.imageBytes(url)
                     NhentaiApi -> when (val result = NhentaiApi.loadImageBytes(url)) {
                         is ApiResult.Success -> result.data
                         is ApiResult.Error -> error(result.message)

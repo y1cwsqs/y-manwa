@@ -476,6 +476,8 @@ private fun SourceTile(
             Text(
                 text = when {
                     entry.id == ComicSources.NICECAT -> "原生目录 · 官网阅读"
+                    entry.id == ComicSources.HIPMH -> "原生目录 · 代理"
+                    entry.id == ComicSources.MANGABALL -> "原生阅读 · 代理"
                     entry.id == BAOZI_MANGA_SOURCE -> "原生阅读 · 代理"
                     entry.webOnly -> "官网阅读"
                     entry.available -> "可用"

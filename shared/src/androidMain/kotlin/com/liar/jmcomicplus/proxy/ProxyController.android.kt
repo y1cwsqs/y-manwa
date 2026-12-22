@@ -71,6 +71,7 @@ actual object ProxyController {
     actual val state: StateFlow<ProxyUiState> = _state.asStateFlow()
 
     private var process: Process? = null
+    private var providerSnapshot: File? = null
 
     private data class CoreEndpoint(val port: Int, val secret: String)
     private enum class CoreLaunch(val title: String) { DIRECT("直接执行"), LINKER("linker64") }
@@ -331,7 +332,9 @@ actual object ProxyController {
                 }
                 // First let Mihomo parse the actual YAML names. This phase has no proxy listener,
                 // no subscription policy/provider, and no health checks.
-                setupStep("无法生成或写入本机节点探测配置") { configFile().writeText(buildProbeConfig(payload, endpoint)) }
+                setupStep("无法生成或写入本机节点探测配置") {
+                    configFile().writeText(EmbeddedProxyConfig.probeConfig(payload, endpoint.port, endpoint.secret))
+                }
                 val launch = launchCore()
                 val names = awaitProbeNodes(endpoint, launch)
                 if (names.isEmpty()) throw ProxySetupException("订阅没有低于 3 倍或未标注倍率的可用代理节点")
@@ -340,7 +343,15 @@ actual object ProxyController {
                     generateSequence(::findFreePort).first { it != endpoint.port }
                 }
                 val configuration = setupStep("无法生成或写入本机过滤配置") {
-                    configFile().also { it.writeText(buildConfig(payload, names, mixedPort, endpoint)) }
+                    // Never overwrite a provider watched by a running or terminating core.
+                    val snapshot = File.createTempFile("filtered-proxies-", ".yaml", workDir())
+                    providerSnapshot = snapshot
+                    snapshot.writeText(EmbeddedProxyConfig.providerConfig(payload))
+                    configFile().also {
+                        it.writeText(EmbeddedProxyConfig.filteredConfig(
+                            endpoint.port, endpoint.secret, mixedPort, names, snapshot.name,
+                        ))
+                    }
                 }
                 apiRequest(
                     endpoint = endpoint,
@@ -565,6 +576,8 @@ actual object ProxyController {
 
     private fun stopProcessLocked() {
         val running = process
+        val snapshot = providerSnapshot
+        providerSnapshot = null
         process = null
         activeEndpoint = null
         eligibleNodes = emptySet()
@@ -586,6 +599,9 @@ actual object ProxyController {
                     }
                 }
             }
+        }
+        if (running == null || !processAlive(running)) {
+            runCatching { snapshot?.delete() }
         }
     }
 
@@ -772,50 +788,4 @@ actual object ProxyController {
         return selected
     }
 
-    private fun StringBuilder.appendCoreSettings(mixedPort: Int, endpoint: CoreEndpoint) {
-        appendLine("mixed-port: $mixedPort")
-        appendLine("allow-lan: false")
-        appendLine("bind-address: 127.0.0.1")
-        appendLine("mode: rule")
-        appendLine("log-level: silent")
-        appendLine("external-controller: $API_HOST:${endpoint.port}")
-        appendLine("secret: ${JsonPrimitive(endpoint.secret)}")
-        appendLine("unified-delay: true")
-        appendLine("tcp-concurrent: true")
-        appendLine("profile:")
-        appendLine("  store-selected: false")
-        appendLine("dns:")
-        appendLine("  enable: false")
-    }
-
-    private fun buildProbeConfig(payload: List<String>, endpoint: CoreEndpoint): String = buildString {
-        appendCoreSettings(mixedPort = 0, endpoint = endpoint)
-        appendLine("proxies:${payload.first()}")
-        for (line in payload.drop(1)) appendLine(line)
-        appendLine("rules: ['MATCH,REJECT']")
-    }
-
-    private fun buildConfig(
-        payload: List<String>,
-        names: List<String>,
-        mixedPort: Int,
-        endpoint: CoreEndpoint,
-    ): String = buildString {
-        val group = EmbeddedProxyConfig.GROUP
-        val provider = EmbeddedProxyConfig.PROVIDER
-        appendCoreSettings(mixedPort, endpoint)
-        appendLine("proxy-providers:")
-        appendLine("  $provider:")
-        appendLine("    type: inline")
-        appendLine("    filter: ${JsonPrimitive(EmbeddedProxyConfig.exactNameFilter(names))}")
-        appendLine("    health-check: {enable: false}")
-        appendLine("    payload:${payload.first()}")
-        for (line in payload.drop(1)) appendLine(if (line.isBlank()) line else "    $line")
-        appendLine("proxy-groups:")
-        appendLine("  - name: $group")
-        appendLine("    type: select")
-        appendLine("    use: [$provider]")
-        appendLine("    empty-fallback: REJECT")
-        appendLine("rules: ['MATCH,$group']")
-    }
 }
